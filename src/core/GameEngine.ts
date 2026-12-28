@@ -7,8 +7,10 @@ import { PlayerController } from "../combat/PlayerController";
 import { RealmDirector, isFinalAscensionBoss } from "../combat/RealmDirector";
 import {
   ARTS_DATA,
+  computeCultivationBonuses,
   ENCOUNTER_CHOICES,
   FUSION_RECIPES,
+  getMeridianDef,
   getRelicDef,
   getRootDef,
 } from "../data/artsData";
@@ -33,6 +35,7 @@ import type {
   FusionId,
   GameMode,
   HudSnapshot,
+  MeridianId,
   PaceMode,
   RealmId,
   RelicId,
@@ -93,6 +96,9 @@ export class GameEngine {
   encounterChoices: EncounterChoice[] = [];
   latestVerdict: VerdictRecord | null = null;
   pendingBiasLevelup = false;
+  rerollsLeft = 0;
+  maxRerolls = 0;
+  revivesLeft = 0;
 
   touchMoveX = 0;
   touchMoveZ = 0;
@@ -166,11 +172,20 @@ export class GameEngine {
     this.player.stageSpeedBonus = initStage.moveSpeedBonus;
     this.horde.stageRimStyle = initStage.rimStyle;
     this.synth.setStageMode(initStage.id);
-    this.player.reset(root, Math.max(1, this.save.snapshot.rootLevels[root]));
+    this.player.reset(root, Math.max(1, this.save.snapshot.rootLevels[root]), this.applyCultivationSnapshot());
     this.arts.codexMasteryCount = this.save.snapshot.unlockedFusions.length;
     this.arts.reset(this.save.snapshot.selectedMainArt);
     this.bindEvents(canvas);
     this.pushHud();
+  }
+
+  private applyCultivationSnapshot() {
+    const bonus = computeCultivationBonuses(this.save.snapshot.meridianLevels);
+    this.player.cultivation = bonus;
+    this.arts.cultivationDmgBonus = bonus.damageBonus;
+    this.arts.cultivationCdCut = bonus.cooldownCut;
+    this.arts.cultivationXpBonus = bonus.xpBonus;
+    return bonus;
   }
 
   private bindEvents(canvas: HTMLCanvasElement): void {
@@ -191,6 +206,9 @@ export class GameEngine {
         if (e.code === "Digit1") this.selectChoice(0);
         if (e.code === "Digit2") this.selectChoice(1);
         if (e.code === "Digit3") this.selectChoice(2);
+        if (e.code === "KeyR" && !e.repeat && this.mode === "levelup") {
+          this.rerollChoices();
+        }
       }
     };
 
@@ -306,7 +324,11 @@ export class GameEngine {
 
     this.env.setStage(stageDef);
     this.synth.setStageMode(stageDef.id);
-    this.player.reset(root, rootLv);
+    const cult = this.applyCultivationSnapshot();
+    this.player.reset(root, rootLv, cult);
+    this.rerollsLeft = cult.rerollsPerRun;
+    this.maxRerolls = cult.rerollsPerRun;
+    this.revivesLeft = cult.revivesPerRun;
     this.player.stageRimStyle = stageDef.rimStyle;
     this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
     this.horde.stageRimStyle = stageDef.rimStyle;
@@ -347,6 +369,22 @@ export class GameEngine {
       3.2
     );
 
+    const worldHp =
+      stageDef.world === "divine"
+        ? 1.62
+        : stageDef.world === "immortal"
+          ? 1.38
+          : stageDef.world === "demon"
+            ? 1.22
+            : 1.0;
+    const worldDmg =
+      stageDef.world === "divine"
+        ? 1.32
+        : stageDef.world === "immortal"
+          ? 1.2
+          : stageDef.world === "demon"
+            ? 1.12
+            : 1.0;
     // Serene opening ring of crows
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
@@ -354,8 +392,8 @@ export class GameEngine {
         "crow",
         Math.cos(a) * 14,
         Math.sin(a) * 14,
-        0.9 * (1 + snap.calamityLevel * 0.14),
-        0.85 * (1 + snap.calamityLevel * 0.1)
+        0.9 * worldHp * (1 + snap.calamityLevel * 0.18),
+        0.85 * worldDmg * (1 + snap.calamityLevel * 0.11)
       );
     }
     this.pushHud();
@@ -442,6 +480,40 @@ export class GameEngine {
     if (ok) this.synth.playPickup();
     this.pushHud();
     return ok;
+  }
+
+  upgradeMeridian(id: MeridianId): boolean {
+    const ok = this.save.upgradeMeridian(id);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      const def = getMeridianDef(id);
+      this.showNotice(`周天通脉 · ${def.name} +1重`, 2.0);
+      this.synth.playPickup();
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  resetMeridians(): number {
+    const refund = this.save.resetMeridians();
+    this.applyCultivationSnapshot();
+    if (refund > 0) {
+      this.showNotice(`散功重修 · 无损返还 ${refund} 剑魄`, 2.6);
+      this.synth.playBreakthrough();
+    }
+    this.pushHud();
+    return refund;
+  }
+
+  rerollChoices(): boolean {
+    if (this.mode !== "levelup" || this.rerollsLeft <= 0) return false;
+    const prevIds = new Set<string>(this.choices.filter((c) => c.kind === "art").map((c) => c.id));
+    this.rerollsLeft -= 1;
+    this.choices = this.arts.buildUpgradeChoices(false, prevIds);
+    this.synth.playIntentFull();
+    this.showNotice(`逆天改命 · 剩 ${this.rerollsLeft} 次重掷`, 2.0);
+    this.pushHud();
+    return true;
   }
 
   selectChoice(index: number): void {
@@ -547,6 +619,48 @@ export class GameEngine {
     if (this.player.takeDamage(damage, qiankunLv)) {
       this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.016);
       if (this.player.hp <= 0) {
+        if (this.revivesLeft > 0) {
+          this.revivesLeft -= 1;
+          this.player.hp = Math.max(1, Math.round(this.player.maxHp * 0.45));
+          this.player.invulnTimer = 1.8;
+          this.player.hitFlash = 0;
+          this.player.grantFullIntent();
+          const dmgMult = this.arts.getGlobalDamageMult(this.player.root, this.player.rootLevel);
+          const buf: number[] = [];
+          this.horde.grid.queryRadius(this.player.x, this.player.z, 9.5, buf);
+          for (const idx of buf) {
+            const m = this.horde.monsters[idx];
+            if (!m || !m.active || m.dissolve > 0) continue;
+            const dx = m.x - this.player.x;
+            const dz = m.z - this.player.z;
+            const d = Math.hypot(dx, dz) || 1;
+            this.horde.damageMonster(
+              idx,
+              260 * dmgMult,
+              "fire",
+              (dx / d) * 18,
+              (dz / d) * 18,
+              this.handleKill,
+              true,
+              "realm_zone"
+            );
+          }
+          for (let i = this.director.enemyProjectiles.length - 1; i >= 0; i--) {
+            const p = this.director.enemyProjectiles[i];
+            if (Math.hypot(p.x - this.player.x, p.z - this.player.z) <= 11.0) {
+              p.active = false;
+              p.life = 0;
+              this.director.enemyProjectiles.splice(i, 1);
+            }
+          }
+          this.arts.spawnBloomLotus(1, this.player.x, 0.2, this.player.z, 8.8, 0.72, "#E8A23C", 1.2);
+          this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.04);
+          this.sceneMgr.triggerThunderFlash(0.35);
+          this.synth.playBreakthrough();
+          this.showNotice(`涅槃护心 · 真灵不灭（余 ${this.revivesLeft} 次）`, 3.2);
+          this.pushHud();
+          return;
+        }
         this.finishRun("defeat");
       }
     }
@@ -1091,10 +1205,15 @@ export class GameEngine {
       this.handlePlayerHit,
       (val, heal) => {
         if (heal > 0) {
-          this.player.heal(heal);
+          this.player.heal(heal * this.player.cultivation.pillHealMult);
           this.showNotice("吞服灵丹 · 道心微愈", 1.5);
         } else {
-          this.xp += val * this.arts.getXpMultiplier() * (this.player.chaosLawBonus ? 1.2 : 1.0);
+          const paceXpMult = this.save.snapshot.paceMode === "condensed" ? 1.48 : 1.0;
+          this.xp +=
+            val *
+            this.arts.getXpMultiplier() *
+            paceXpMult *
+            (this.player.chaosLawBonus ? 1.2 : 1.0);
           if (Math.random() < 0.25) this.synth.playPickup();
         }
       },
@@ -1158,6 +1277,7 @@ export class GameEngine {
       this.xp -= this.xpNeeded;
       this.level += 1;
       this.xpNeeded = xpNeededForLevel(this.level);
+      this.player.applyMaxHpBonus(this.player.maxHp + this.player.cultivation.hpPerLevel);
       this.openLevelUp(false);
     }
 
@@ -1255,6 +1375,11 @@ export class GameEngine {
       noticeTimer: this.noticeTimer,
       choices: this.choices,
       encounterChoices: this.encounterChoices,
+      rerollsLeft: this.rerollsLeft,
+      maxRerolls: this.maxRerolls,
+      revivesLeft: this.revivesLeft,
+      cultivationTitle: this.player.cultivation.realmTitle,
+      cultivationRank: this.player.cultivation.totalRanks,
       latestVerdict: this.latestVerdict,
       compass: {
         realmId: realmInfo.realm.id,
@@ -1381,6 +1506,10 @@ export class GameEngine {
         cinemaDim: Number(this.sceneMgr.cinemaDimValue.toFixed(3)),
       },
       swordSouls: this.save.snapshot.swordSouls,
+      cultivationRank: this.player.cultivation.totalRanks,
+      cultivationTitle: this.player.cultivation.realmTitle,
+      rerollsLeft: this.rerollsLeft,
+      revivesLeft: this.revivesLeft,
       totalDamageDealt: Math.round(Array.from(this.damageStats.values()).reduce((sum, row) => sum + row.damage, 0)),
       skillStatsCount: this.damageStats.size,
     };
@@ -1482,7 +1611,7 @@ export class GameEngine {
     this.horde.reset();
     this.director.reset("terrace");
     this.arts.reset("qiankun_disc");
-    this.player.reset("sword_mind", 1);
+    this.player.reset("sword_mind", 1, computeCultivationBonuses());
     this.player.hp = 999;
     const combatCb = this.buildCombatCb();
 
@@ -1516,6 +1645,7 @@ export class GameEngine {
     this.damageStats.clear();
     this.counterHits = 0;
     this.elitesKilled = 0;
+    this.applyCultivationSnapshot();
 
     return { shieldLightDmg, shieldThunderDmg, emberBlastDealtDmg, wraithTelegraphed, toadFired };
   }
@@ -1566,7 +1696,15 @@ export class GameEngine {
     }
   }
 
+  debugTriggerPlayerHit(damage: number): void {
+    this.player.invulnTimer = 0;
+    this.player.dashTimer = 0;
+    this.handlePlayerHit(damage);
+    this.pushHud();
+  }
+
   debugDefeatPlayer(): void {
+    this.revivesLeft = 0;
     this.player.hp = 0;
     this.finishRun("defeat");
   }

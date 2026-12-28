@@ -1,6 +1,6 @@
-import { isMainArtId, isRelicId } from "../data/artsData";
+import { createDefaultMeridians, getMeridianDef, isMainArtId, isRelicId, MERIDIAN_IDS } from "../data/artsData";
 import { STAGE_IDS } from "../data/stagesData";
-import type { ArtId, FusionId, PaceMode, RealmId, RelicId, RootId, SaveData, StageId, VerdictRecord } from "../types";
+import type { ArtId, FusionId, MeridianId, PaceMode, RealmId, RelicId, RootId, SaveData, StageId, VerdictRecord } from "../types";
 
 const STORAGE_KEY = "cloud_sword_chime_save_v1";
 const MAX_RECORDS = 30;
@@ -18,6 +18,7 @@ export function createDefaultSave(): SaveData {
       purple_body: 0,
       green_dao: 0,
     },
+    meridianLevels: createDefaultMeridians(),
     unlockedRelics: [],
     selectedRelic: null,
     calamityLevel: 0,
@@ -75,6 +76,17 @@ export class SaveSystem {
         rootLevels.sword_mind = 1;
       }
 
+      const meridianLevels = createDefaultMeridians();
+      if (parsed.meridianLevels && typeof parsed.meridianLevels === "object") {
+        for (const mid of MERIDIAN_IDS) {
+          const def = getMeridianDef(mid);
+          const raw = Number((parsed.meridianLevels as Record<string, unknown>)[mid] ?? 0);
+          meridianLevels[mid] = Number.isFinite(raw)
+            ? Math.max(0, Math.min(def.maxLevel, Math.floor(raw)))
+            : 0;
+        }
+      }
+
       const selectedRoot =
         isValidRoot(parsed.selectedRoot) && rootLevels[parsed.selectedRoot] > 0
           ? parsed.selectedRoot
@@ -121,6 +133,7 @@ export class SaveSystem {
         selectedMainArt,
         selectedRoot,
         rootLevels,
+        meridianLevels,
         unlockedRelics,
         selectedRelic,
         calamityLevel,
@@ -215,6 +228,35 @@ export class SaveSystem {
     }
     this.save();
     return true;
+  }
+
+  upgradeMeridian(id: MeridianId): boolean {
+    const def = getMeridianDef(id);
+    const cur = this.data.meridianLevels[id] ?? 0;
+    if (cur >= def.maxLevel) return false;
+    const cost = def.costs[cur];
+    if (this.data.swordSouls < cost) return false;
+    this.data.swordSouls -= cost;
+    this.data.meridianLevels[id] = cur + 1;
+    this.save();
+    return true;
+  }
+
+  resetMeridians(): number {
+    let refund = 0;
+    for (const mid of MERIDIAN_IDS) {
+      const def = getMeridianDef(mid);
+      const lv = Math.max(0, Math.min(def.maxLevel, this.data.meridianLevels[mid] ?? 0));
+      for (let i = 0; i < lv; i++) {
+        refund += def.costs[i] ?? 0;
+      }
+      this.data.meridianLevels[mid] = 0;
+    }
+    if (refund > 0) {
+      this.data.swordSouls += refund;
+    }
+    this.save();
+    return refund;
   }
 
   unlockRelic(id: RelicId, cost: number): boolean {

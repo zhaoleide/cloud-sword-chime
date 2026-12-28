@@ -1,6 +1,6 @@
-import type { DamageSourceId, EncounterChoice, SkillDamageEntry } from "../types";
+import type { DamageSourceId, EncounterChoice, MeridianId, SkillDamageEntry } from "../types";
 
-export type SkillIconId = DamageSourceId | EncounterChoice["id"];
+export type SkillIconId = DamageSourceId | EncounterChoice["id"] | MeridianId;
 
 export interface SkillIconOptions {
   size?: number;
@@ -252,6 +252,64 @@ function getMotif(id: SkillIconId, fg: string, acc: string, ink: string): string
         <circle cx="16.4" cy="10.4" r="1.4" fill="#fff8d6"/>
         <path d="M9.5 19.5 H26.5 L24.2 26.2 H11.8 Z" fill="${fg}" stroke="${ink}" stroke-width="1.3" stroke-linejoin="round"/>
         <path d="M13 26.2 L12 29.5 M23 26.2 L24 29.5" stroke="${ink}" stroke-width="1.8" stroke-linecap="round"/>
+      `;
+
+    // ====== 8 周天道躯经脉 ======
+    case "meridian_heart":
+      return `
+        <path d="M18 28.5 C10 23.2 7.5 18 8.8 13.5 C10 9.4 14.8 9.2 18 13.4 C21.2 9.2 26 9.4 27.2 13.5 C28.5 18 26 23.2 18 28.5 Z" fill="${fg}" fill-opacity="0.24" stroke="${fg}" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="18" cy="18.2" r="4.2" fill="${acc}" stroke="${ink}" stroke-width="1.1"/>
+        <circle cx="18" cy="18.2" r="1.7" fill="#fff8e3"/>
+        <path d="M18 7.5 V10.8 M11 18.2 H13.8 M22.2 18.2 H25" stroke="${ink}" stroke-width="1.3" stroke-linecap="round"/>
+      `;
+    case "meridian_edge":
+      return `
+        <path d="M18 5.8 L21.4 12 L19.6 25.5 H16.4 L14.6 12 Z" fill="${fg}" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/>
+        <line x1="18" y1="8.2" x2="18" y2="23.5" stroke="#fff8e5" stroke-width="1.2" stroke-linecap="round"/>
+        <path d="M10.2 16 L13.4 18 M25.8 16 L22.6 18 M11.5 26.2 H24.5" stroke="${acc}" stroke-width="1.8" stroke-linecap="round"/>
+        <rect x="16.8" y="26.2" width="2.4" height="4" rx="0.7" fill="${ink}"/>
+      `;
+    case "meridian_armor":
+      return `
+        <path d="M18 6.5 L27 10.2 V18.2 C27 24.2 22.8 27.8 18 29.8 C13.2 27.8 9 24.2 9 18.2 V10.2 Z" fill="${fg}" fill-opacity="0.26" stroke="${fg}" stroke-width="1.9" stroke-linejoin="round"/>
+        <path d="M18 10.2 L23.4 12.6 V17.8 C23.4 21.8 20.8 24.4 18 25.8 C15.2 24.4 12.6 21.8 12.6 17.8 V12.6 Z" fill="none" stroke="${acc}" stroke-width="1.4"/>
+        <path d="M18 13 V23 M14.2 17.8 H21.8" stroke="${ink}" stroke-width="1.5" stroke-linecap="round"/>
+      `;
+    case "meridian_swift":
+      return `
+        <path d="M8 22.5 Q14 14.5 27.5 9.5" fill="none" stroke="${fg}" stroke-width="2" stroke-linecap="round"/>
+        <path d="M10.5 26.8 Q17.5 20 29 17" fill="none" stroke="${acc}" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M22.5 8.5 L28 9.2 L25.2 14.2" fill="none" stroke="${fg}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="9.8" cy="14" r="3" fill="${fg}" fill-opacity="0.3" stroke="${ink}" stroke-width="1.1"/>
+        <path d="M7.5 14 H12.2" stroke="${acc}" stroke-width="1.3" stroke-linecap="round"/>
+      `;
+    case "meridian_spring":
+      return `
+        <path d="M18 7 C14 13 10.8 16.8 10.8 21.2 A7.2 7.2 0 0 0 25.2 21.2 C25.2 16.8 22 13 18 7 Z" fill="${fg}" fill-opacity="0.28" stroke="${fg}" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M13.5 21.8 Q16 19.6 18 21.8 T22.5 21.8" fill="none" stroke="${acc}" stroke-width="1.7" stroke-linecap="round"/>
+        <circle cx="15.8" cy="17.2" r="1.4" fill="#fff8e8"/>
+      `;
+    case "meridian_sea":
+      return `
+        <circle cx="18" cy="18" r="10.4" fill="none" stroke="${fg}" stroke-width="1.6" stroke-dasharray="3.5 2"/>
+        <path d="M18 9.5 C23.2 9.5 26 14 23.8 18.8 C22.2 22.4 17.5 24 14 21.8 C11.4 20.1 11.2 16.2 13.8 14.2 C16 12.6 19.4 13.4 20.2 15.8 C20.8 17.5 19.5 19.2 17.8 19" fill="none" stroke="${acc}" stroke-width="1.9" stroke-linecap="round"/>
+        <circle cx="18" cy="18" r="2.2" fill="${fg}" stroke="${ink}" stroke-width="0.9"/>
+      `;
+    case "meridian_reroll":
+      return `
+        <rect x="10.5" y="10.5" width="15" height="15" rx="3" transform="rotate(45 18 18)" fill="${fg}" fill-opacity="0.2" stroke="${fg}" stroke-width="1.7"/>
+        <path d="M12.5 14.2 A6.8 6.8 0 0 1 23.4 14.5" fill="none" stroke="${acc}" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M21.8 11.4 L23.8 14.9 L20 15.6" fill="none" stroke="${acc}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M23.5 21.8 A6.8 6.8 0 0 1 12.6 21.5" fill="none" stroke="${ink}" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M14.2 24.6 L12.2 21.1 L16 20.4" fill="none" stroke="${ink}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+      `;
+    case "meridian_nirvana":
+      return `
+        <path d="M18 5.8 C14.6 10 14.8 13.4 18 16 C21.2 13.4 21.4 10 18 5.8 Z" fill="${acc}" stroke="${ink}" stroke-width="0.9"/>
+        <path d="M18 28.2 C10.8 25.5 7.4 20.8 8.8 15.4 C12.5 17.5 15.4 21 18 28.2 Z" fill="${fg}" stroke="${ink}" stroke-width="0.95"/>
+        <path d="M18 28.2 C25.2 25.5 28.6 20.8 27.2 15.4 C23.5 17.5 20.6 21 18 28.2 Z" fill="${fg}" stroke="${ink}" stroke-width="0.95"/>
+        <circle cx="18" cy="21.5" r="3.4" fill="#fff2be" stroke="${ink}" stroke-width="1"/>
+        <circle cx="18" cy="21.5" r="1.4" fill="${fg}"/>
       `;
 
     // ====== 2 特殊输出源 ======

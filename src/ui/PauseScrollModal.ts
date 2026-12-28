@@ -45,6 +45,8 @@ export class PauseScrollModal {
       snap.muted ? 1 : 0,
       snap.kills,
       Math.round(snap.metrics.totalDamage),
+      snap.cultivationRank,
+      snap.revivesLeft,
       snap.mainArt.id,
       snap.mainArt.level,
       snap.subArts.map((a) => `${a.id}:${a.level}`).join(","),
@@ -127,6 +129,9 @@ export class PauseScrollModal {
               <span>·</span>
               <span>${snap.subRealmName}</span>
               ${snap.calamityLevel > 0 ? `<span>·</span><span>第${snap.calamityLevel}劫</span>` : ""}
+              <span>·</span>
+              <span>${snap.cultivationTitle}${snap.cultivationRank > 0 ? `(${snap.cultivationRank})` : ""}</span>
+              ${snap.revivesLeft > 0 ? `<span>·</span><span>涅槃×${snap.revivesLeft}</span>` : ""}
               <span>·</span>
               <span>${formatTime(snap.wallElapsed)}</span>
               <span>·</span>

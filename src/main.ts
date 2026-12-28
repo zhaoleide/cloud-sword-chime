@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GameEngine } from "./core/GameEngine";
-import type { ArtId, FusionId, HudSnapshot, StageId } from "./types";
+import type { ArtId, FusionId, HudSnapshot, MeridianId, StageId } from "./types";
 import { BambooSlipModal } from "./ui/BambooSlipModal";
 import { CaveAbodeMenu } from "./ui/CaveAbodeMenu";
 import { HudOverlay } from "./ui/HudOverlay";
@@ -43,6 +43,10 @@ declare global {
       teleportToFirstZone: () => boolean;
       giveCloseRangeBuild: () => void;
       triggerVfxShowcase: (scene: "cleave_lotus" | "ten_thousand_swords" | "karma_meteor" | "thunder_starry") => void;
+      upgradeMeridian: (id: MeridianId) => boolean;
+      resetMeridians: () => number;
+      rerollChoices: () => boolean;
+      triggerPlayerHit: (damage: number) => void;
     };
   }
 }
@@ -127,7 +131,10 @@ async function bootstrap(): Promise<void> {
     () => engineRef?.toggleMute(),
     () => engineRef?.togglePause()
   );
-  const bamboo = new BambooSlipModal((idx) => engineRef?.selectChoice(idx));
+  const bamboo = new BambooSlipModal(
+    (idx) => engineRef?.selectChoice(idx),
+    () => engineRef?.rerollChoices()
+  );
   const pauseModal = new PauseScrollModal({
     onResume: () => engineRef?.togglePause(),
     onToggleMute: () => engineRef?.toggleMute(),
@@ -141,6 +148,8 @@ async function bootstrap(): Promise<void> {
     onSelectMainArt: (id) => engineRef?.selectMainArt(id),
     onSelectRoot: (id) => engineRef?.selectRoot(id),
     onUpgradeRoot: (id) => engineRef?.upgradeRoot(id),
+    onUpgradeMeridian: (id) => engineRef?.upgradeMeridian(id),
+    onResetMeridians: () => engineRef?.resetMeridians(),
     onRelicAction: (id) => engineRef?.relicAction(id),
     onSetCalamity: (lv) => engineRef?.setCalamityLevel(lv),
     onSetPace: (m) => engineRef?.setPaceMode(m),
@@ -280,6 +289,10 @@ async function bootstrap(): Promise<void> {
     teleportToFirstZone: () => engine.debugTeleportToFirstZone(),
     giveCloseRangeBuild: () => engine.debugGiveCloseRangeBuild(),
     triggerVfxShowcase: (scene) => engine.debugTriggerVfxShowcase(scene),
+    upgradeMeridian: (id) => engine.upgradeMeridian(id),
+    resetMeridians: () => engine.resetMeridians(),
+    rerollChoices: () => engine.rerollChoices(),
+    triggerPlayerHit: (damage) => engine.debugTriggerPlayerHit(damage),
   };
 }
 

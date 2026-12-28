@@ -1,7 +1,9 @@
 import {
   ARTS_DATA,
+  computeCultivationBonuses,
   FUSION_RECIPES,
   MAIN_ART_IDS,
+  MERIDIANS_DATA,
   MONSTER_CODEX,
   PASSIVE_ART_IDS,
   RELICS_DATA,
@@ -10,10 +12,19 @@ import {
   SUB_ART_IDS,
 } from "../data/artsData";
 import { STAGES_DATA, WORLD_TIERS, getStageDef } from "../data/stagesData";
-import type { ArtId, PaceMode, RelicId, RootId, SaveData, StageId, WorldTier } from "../types";
+import type {
+  ArtId,
+  MeridianId,
+  PaceMode,
+  RelicId,
+  RootId,
+  SaveData,
+  StageId,
+  WorldTier,
+} from "../types";
 import { formatDamageNum, renderSkillIcon } from "./skillIcons";
 
-type CaveTab = "stages" | "roots" | "codex" | "records";
+type CaveTab = "stages" | "roots" | "cultivation" | "codex" | "records";
 
 export class CaveAbodeMenu {
   readonly root: HTMLDivElement;
@@ -25,6 +36,8 @@ export class CaveAbodeMenu {
   private onSelectMainArt: (id: ArtId) => void;
   private onSelectRoot: (id: RootId) => void;
   private onUpgradeRoot: (id: RootId) => void;
+  private onUpgradeMeridian: (id: MeridianId) => void;
+  private onResetMeridians: () => void;
   private onRelicAction: (id: RelicId) => void;
   private onSetCalamity: (level: number) => void;
   private onSetPace: (mode: PaceMode) => void;
@@ -38,6 +51,8 @@ export class CaveAbodeMenu {
     onSelectMainArt: (id: ArtId) => void;
     onSelectRoot: (id: RootId) => void;
     onUpgradeRoot: (id: RootId) => void;
+    onUpgradeMeridian: (id: MeridianId) => void;
+    onResetMeridians: () => void;
     onRelicAction: (id: RelicId) => void;
     onSetCalamity: (level: number) => void;
     onSetPace: (mode: PaceMode) => void;
@@ -48,6 +63,8 @@ export class CaveAbodeMenu {
     this.onSelectMainArt = handlers.onSelectMainArt;
     this.onSelectRoot = handlers.onSelectRoot;
     this.onUpgradeRoot = handlers.onUpgradeRoot;
+    this.onUpgradeMeridian = handlers.onUpgradeMeridian;
+    this.onResetMeridians = handlers.onResetMeridians;
     this.onRelicAction = handlers.onRelicAction;
     this.onSetCalamity = handlers.onSetCalamity;
     this.onSetPace = handlers.onSetPace;
@@ -77,6 +94,7 @@ export class CaveAbodeMenu {
       save.maxCalamity,
       save.paceMode,
       JSON.stringify(save.rootLevels),
+      JSON.stringify(save.meridianLevels),
       save.unlockedFusions.length,
       save.records.length,
     ].join(":");
@@ -86,6 +104,7 @@ export class CaveAbodeMenu {
     const activeWeapon = ARTS_DATA[save.selectedMainArt];
     const activeRoot = ROOTS_DATA.find((r) => r.id === save.selectedRoot) ?? ROOTS_DATA[0];
     const activeRelic = save.selectedRelic ? RELICS_DATA.find((r) => r.id === save.selectedRelic) : null;
+    const cult = computeCultivationBonuses(save.meridianLevels);
     const masteryDmgPct = (save.unlockedFusions.length * 2.5).toFixed(1).replace(/\.0$/, "");
     const masteryXpPct = save.unlockedFusions.length * 3;
     const soulMultTotal = (1 + save.calamityLevel * 0.18).toFixed(2).replace(/\.00$/, ".0");
@@ -171,6 +190,52 @@ export class CaveAbodeMenu {
       `;
     }).join("");
 
+    const meridiansHtml = MERIDIANS_DATA.map((m) => {
+      const lv = save.meridianLevels?.[m.id] ?? 0;
+      const isMax = lv >= m.maxLevel;
+      const nextCost = isMax ? 0 : m.costs[lv];
+      const canBuy = !isMax && save.swordSouls >= nextCost;
+      const pips = Array.from(
+        { length: m.maxLevel },
+        (_, i) => `<i class="meridian-pip${i < lv ? " on" : ""}${isMax ? " gold" : ""}"></i>`
+      ).join("");
+      return `
+        <div class="meridian-card${isMax ? " is-max" : ""}" style="--mcol:${m.color}">
+          <div class="meridian-head">
+            ${renderSkillIcon(m.id, { size: 32, color: m.color, golden: isMax })}
+            <div class="meridian-title-wrap">
+              <div class="meridian-title-row">
+                <span class="meridian-name" style="color:${isMax ? "#8c640d" : m.color}">${m.name}</span>
+                <span class="meridian-tag">${m.tag}</span>
+              </div>
+              <div class="meridian-lv-row">
+                <span class="meridian-pips">${pips}</span>
+                <span class="meridian-lv">${lv}/${m.maxLevel} 重</span>
+              </div>
+            </div>
+          </div>
+          <div class="meridian-desc">${m.summary}</div>
+          <div class="meridian-foot">
+            <span class="meridian-rate">${m.perRankLabel}</span>
+            <button class="mini-btn" data-upgrade-meridian="${m.id}" ${canBuy ? "" : "disabled"}>
+              ${isMax ? "已圆满" : `${lv === 0 ? "启脉" : "淬脉"} · ${nextCost} 魄`}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const cultBonusChips = [
+      `道心 +${cult.bonusMaxHp}`,
+      `全伤 +${Math.round(cult.damageBonus * 100)}%`,
+      `减伤 +${Math.round(cult.baseDamageReduction * 100)}%`,
+      `冷却 -${(cult.cooldownCut * 100).toFixed(1).replace(/\.0$/, "")}%`,
+      `重掷 ${cult.rerollsPerRun}`,
+      `涅槃 ${cult.revivesPerRun}`,
+    ]
+      .map((txt) => `<span class="cult-stat-chip">${txt}</span>`)
+      .join("");
+
     const fusionsHtml = FUSION_RECIPES.map((f) => {
       const unlocked = save.unlockedFusions.includes(f.id);
       const sc = SCHOOL_META[f.school];
@@ -233,9 +298,11 @@ export class CaveAbodeMenu {
         ? `<div class="world-tabs">${worldTabsHtml}</div><div class="world-subtitle-line">${activeWorldMeta.subtitle} · 点选任意秘境实时切换背景实景</div><div class="stages-grid world-3">${stagesHtml}</div>`
         : this.tab === "roots"
           ? `<div class="weapon-row-label">本命主修（开局四选一）</div><div class="weapon-row">${weaponsHtml}</div><div class="weapon-desc-line">${activeWeapon.summary}</div><div class="weapon-row-label">古宝佩玉（可佩 1 枚，点选炼制/佩戴）</div><div class="relics-grid">${relicsHtml}</div><div class="weapon-row-label" style="margin-top:8px">灵根淬炼</div><div class="roots-grid">${rootsHtml}</div>`
-          : this.tab === "codex"
-            ? `<div class="mastery-banner">剑谱悟道：已证 ${save.unlockedFusions.length}/${FUSION_RECIPES.length} 门合道 · 永久全伤 <b>+${masteryDmgPct}%</b> · 灵气经验 <b>+${masteryXpPct}%</b></div><div class="codex-list">${fusionsHtml}</div><div class="weapon-row-label" style="margin-top:12px">全部神通（4 主修 + 12 辅修 + 6 心法）</div><div class="codex-chips">${miniArtsHtml}</div><div class="weapon-row-label" style="margin-top:12px">百妖图录（${MONSTER_CODEX.length} 种妖魔 + 14 尊渡劫妖王）</div><div class="codex-chips">${monsterChipsHtml}</div>`
-            : `<div class="records-list">${recordsHtml}</div>`;
+          : this.tab === "cultivation"
+            ? `<div class="cultivation-banner"><div class="cult-banner-top"><div><span class="cult-realm-badge">${cult.realmTitle}</span><span class="cult-rank-text">周天道躯 ${cult.totalRanks} / ${cult.maxTotalRanks} 重</span></div><button class="mini-btn reset-cult-btn" data-reset-cultivation ${cult.totalRanks > 0 ? "" : "disabled"}>散功重修 · 无损返魄</button></div><div class="cult-stats-row">${cultBonusChips}</div></div><div class="meridians-grid">${meridiansHtml}</div>`
+            : this.tab === "codex"
+              ? `<div class="mastery-banner">剑谱悟道：已证 ${save.unlockedFusions.length}/${FUSION_RECIPES.length} 门合道 · 永久全伤 <b>+${masteryDmgPct}%</b> · 灵气经验 <b>+${masteryXpPct}%</b></div><div class="codex-list">${fusionsHtml}</div><div class="weapon-row-label" style="margin-top:12px">全部神通（4 主修 + 12 辅修 + 6 心法）</div><div class="codex-chips">${miniArtsHtml}</div><div class="weapon-row-label" style="margin-top:12px">百妖图录（${MONSTER_CODEX.length} 种妖魔 + 14 尊渡劫妖王）</div><div class="codex-chips">${monsterChipsHtml}</div>`
+              : `<div class="records-list">${recordsHtml}</div>`;
 
     this.root.innerHTML = `
       <div class="menu-layout">
@@ -253,6 +320,8 @@ export class CaveAbodeMenu {
             <span>${activeWeapon.name}</span>
             <span class="sep">·</span>
             <span>${activeRoot.name}</span>
+            <span class="sep">·</span>
+            <span style="color:#8c640d">${cult.realmTitle}${cult.totalRanks > 0 ? `(${cult.totalRanks})` : ""}</span>
             ${activeRelic ? `<span class="sep">·</span><span style="color:${activeRelic.color}">${activeRelic.name}</span>` : ""}
           </div>
           <div class="calamity-row">
@@ -276,6 +345,7 @@ export class CaveAbodeMenu {
             <div class="tab-group">
               <button class="tab-btn${this.tab === "stages" ? " active" : ""}" data-tab="stages">秘境择地</button>
               <button class="tab-btn${this.tab === "roots" ? " active" : ""}" data-tab="roots">本命·灵根</button>
+              <button class="tab-btn${this.tab === "cultivation" ? " active" : ""}" data-tab="cultivation">道躯修行</button>
               <button class="tab-btn${this.tab === "codex" ? " active" : ""}" data-tab="codex">藏剑图鉴</button>
               <button class="tab-btn${this.tab === "records" ? " active" : ""}" data-tab="records">判词录</button>
             </div>
@@ -353,6 +423,15 @@ export class CaveAbodeMenu {
         e.stopPropagation();
         this.onUpgradeRoot((el as HTMLElement).dataset.upgradeRoot as RootId);
       });
+    });
+    this.root.querySelectorAll("[data-upgrade-meridian]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onUpgradeMeridian((el as HTMLElement).dataset.upgradeMeridian as MeridianId);
+      });
+    });
+    this.root.querySelector("[data-reset-cultivation]")?.addEventListener("click", () => {
+      this.onResetMeridians();
     });
   }
 }

@@ -96,6 +96,16 @@ export type RootId = "sword_mind" | "mountain_still" | "purple_body" | "green_da
 
 export type RelicId = "jade_cleave" | "jade_stillness" | "jade_thunder" | "jade_fortune";
 
+export type MeridianId =
+  | "meridian_heart"
+  | "meridian_edge"
+  | "meridian_armor"
+  | "meridian_swift"
+  | "meridian_spring"
+  | "meridian_sea"
+  | "meridian_reroll"
+  | "meridian_nirvana";
+
 export type PlayerActionState = "idle" | "moving" | "meditating" | "dashing" | "cleaving";
 
 export type MonsterKind =
@@ -238,6 +248,37 @@ export interface RelicDefinition {
   summary: string;
 }
 
+export interface MeridianDefinition {
+  id: MeridianId;
+  name: string;
+  tag: string;
+  color: string;
+  maxLevel: number;
+  costs: number[];
+  summary: string;
+  perRankLabel: string;
+}
+
+export interface CultivationBonuses {
+  totalRanks: number;
+  maxTotalRanks: number;
+  realmTitle: string;
+  bonusMaxHp: number;
+  hpPerLevel: number;
+  damageBonus: number;
+  baseDamageReduction: number;
+  bonusInvulnSec: number;
+  moveSpeedBonus: number;
+  cooldownCut: number;
+  passiveRegenPerSec: number;
+  pillHealMult: number;
+  xpBonus: number;
+  magnetMult: number;
+  intentRateBonus: number;
+  rerollsPerRun: number;
+  revivesPerRun: number;
+}
+
 export interface EncounterChoice {
   id: "blood_temper" | "stele_rubbing" | "pill_furnace";
   title: string;
@@ -361,6 +402,7 @@ export interface SaveData {
   selectedMainArt: ArtId;
   selectedRoot: RootId;
   rootLevels: Record<RootId, number>;
+  meridianLevels: Record<MeridianId, number>;
   unlockedRelics: RelicId[];
   selectedRelic: RelicId | null;
   calamityLevel: number;
@@ -650,6 +692,11 @@ export interface HudSnapshot {
   noticeTimer: number;
   choices: UpgradeChoice[];
   encounterChoices: EncounterChoice[];
+  rerollsLeft: number;
+  maxRerolls: number;
+  revivesLeft: number;
+  cultivationTitle: string;
+  cultivationRank: number;
   latestVerdict: VerdictRecord | null;
   compass: {
     realmId: RealmId;
@@ -740,4 +787,8 @@ export interface DebugGameState {
     cinemaDim: number;
   };
   swordSouls: number;
+  cultivationRank: number;
+  cultivationTitle: string;
+  rerollsLeft: number;
+  revivesLeft: number;
 }

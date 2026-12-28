@@ -168,7 +168,7 @@ export class HudOverlay {
           : snap.playerState === "dashing"
             ? "御风"
             : "凝神";
-    this.subMetaEl.textContent = `境 ${snap.level} · ${stateLabel} · 剑意 ${Math.round(snap.swordIntent * 100)}%`;
+    this.subMetaEl.textContent = `境 ${snap.level} · ${stateLabel} · 剑意 ${Math.round(snap.swordIntent * 100)}%${snap.revivesLeft > 0 ? ` · 涅槃×${snap.revivesLeft}` : ""}`;
     this.killEl.textContent = `斩妖 ${snap.kills}`;
     this.timerEl.textContent = `${formatTime(snap.elapsed)} / ${formatTime(snap.targetDuration)}`;
     this.muteBtn.textContent = snap.muted ? "静" : "音";

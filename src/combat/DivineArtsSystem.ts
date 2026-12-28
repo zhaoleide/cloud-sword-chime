@@ -183,6 +183,11 @@ export class DivineArtsSystem {
   auraDmgMult = 1.0;
   cleaveRangeMult = 1.0;
   thunderRelicCdCut = 0;
+  cultivationDmgBonus = 0;
+  cultivationCdCut = 0;
+  cultivationXpBonus = 0;
+  private swordBossHitCooldown = 0;
+  private bossThunderMarks = 0;
 
   private acquireProjectile(
     kind: ActiveProjectile["kind"],
@@ -383,10 +388,12 @@ export class DivineArtsSystem {
     for (let i = 0; i < MAX_STAR_LINKS; i++) this.starLinks[i].active = false;
     this.runDamageBonus = 0;
     this.auraDmgMult = 1.0;
+    this.swordBossHitCooldown = 0;
+    this.bossThunderMarks = 0;
 
     this.discPulseTimer = 0.5;
     this.sealShotTimer = 0.35;
-    this.furnaceTimer = 0.65;
+    this.furnaceTimer = 0.45;
 
     this.shadowTimer = 0.8;
     this.swordRainTimer = 1.4;
@@ -419,7 +426,7 @@ export class DivineArtsSystem {
   getXpMultiplier(): number {
     const lv = this.passives.get("breath_harmony") ?? 0;
     const masteryBonus = this.codexMasteryCount * 0.03;
-    return (lv > 0 ? 1 + 0.15 + (lv - 1) * 0.1 : 1.0) + masteryBonus;
+    return (lv > 0 ? 1 + 0.15 + (lv - 1) * 0.1 : 1.0) + masteryBonus + this.cultivationXpBonus;
   }
 
   getPrimarySchool(): SchoolId {
@@ -447,11 +454,18 @@ export class DivineArtsSystem {
     const thunderLv = this.passives.get("thunder_scripture") ?? 0;
     const passiveCut = thunderLv > 0 ? 0.08 + (thunderLv - 1) * 0.06 : 0;
     const rootCut = playerRoot === "purple_body" ? rootLevel * 0.04 : 0;
-    return Math.max(0.5, 1 - passiveCut - rootCut - this.thunderRelicCdCut);
+    return Math.max(0.42, 1 - passiveCut - rootCut - this.thunderRelicCdCut - this.cultivationCdCut);
   }
 
   getGlobalDamageMult(playerRoot: string, rootLevel: number): number {
-    return (1 + (playerRoot === "purple_body" ? rootLevel * 0.06 : 0) + this.codexMasteryCount * 0.025 + this.runDamageBonus) * this.auraDmgMult;
+    return (
+      (1 +
+        (playerRoot === "purple_body" ? rootLevel * 0.06 : 0) +
+        this.codexMasteryCount * 0.025 +
+        this.runDamageBonus +
+        this.cultivationDmgBonus) *
+      this.auraDmgMult
+    );
   }
 
   private syncOrbiterCount(): void {
@@ -501,7 +515,7 @@ export class DivineArtsSystem {
     return out;
   }
 
-  buildUpgradeChoices(guaranteedFusionBias = false): UpgradeChoice[] {
+  buildUpgradeChoices(guaranteedFusionBias = false, excludeArtIds?: Set<string>): UpgradeChoice[] {
     const pool: UpgradeChoice[] = [];
 
     // 1. Eligible fusions ALWAYS get top priority!
@@ -624,6 +638,13 @@ export class DivineArtsSystem {
       [normals[i], normals[j]] = [normals[j], normals[i]];
     }
 
+    if (excludeArtIds && excludeArtIds.size > 0) {
+      const fresh = normals.filter((c) => !excludeArtIds.has(c.id));
+      const old = normals.filter((c) => excludeArtIds.has(c.id));
+      normals.length = 0;
+      normals.push(...fresh, ...old);
+    }
+
     if (guaranteedFusionBias) {
       normals.sort((a, b) => (b.fusionHint ? 1 : 0) - (a.fusionHint ? 1 : 0));
     }
@@ -688,6 +709,9 @@ export class DivineArtsSystem {
           const boss = cb.getBossTarget();
           if (boss.active && Math.hypot(boss.x - rip.x, boss.z - rip.z) <= rip.radius + boss.radius) {
             cb.onBossDamage(rip.dmg * 0.65, rip.school, rip.source);
+            if (rip.addThunder) {
+              this.addBossThunderMark(cb, 1, 1, rip.source);
+            }
           }
         }
       }
@@ -797,15 +821,8 @@ export class DivineArtsSystem {
     if (cur === 0 && this.passives.size >= 3) return null;
     const next = Math.min(def.maxLevel, cur + 1);
     this.passives.set(id, next);
-    if (id === "green_gourd") {
-      const baseHp =
-        120 +
-        (player.root === "mountain_still"
-          ? player.rootLevel * 12
-          : player.root === "green_dao"
-            ? player.rootLevel * 16
-            : 0);
-      player.applyMaxHpBonus(baseHp + next * 20);
+    if (id === "green_gourd" && next > cur) {
+      player.applyMaxHpBonus(player.maxHp + (next - cur) * 22);
     }
     return null;
   }
@@ -986,6 +1003,16 @@ export class DivineArtsSystem {
       const boss = cb.getBossTarget();
       if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= radius + boss.radius) {
         cb.onBossDamage(baseDmg * 1.45, "sword", "unsheathe_cleave");
+        if (this.fusions.has("divine_thunder_edict")) {
+          const thunderPassiveLv = this.passives.get("thunder_scripture") ?? 0;
+          const thunderMult = thunderPassiveLv > 0 ? 1 + 0.14 + (thunderPassiveLv - 1) * 0.12 : 1;
+          this.addBossThunderMark(
+            cb,
+            this.getGlobalDamageMult(player.root, player.rootLevel),
+            thunderMult,
+            "divine_thunder_edict"
+          );
+        }
       }
     } else {
       this.slashArcs.push({
@@ -1182,6 +1209,60 @@ export class DivineArtsSystem {
     }
   }
 
+  private addBossThunderMark(
+    cb: CombatCallbacks,
+    dmgMult: number,
+    thunderMult: number,
+    sourceHint?: DamageSourceId
+  ): void {
+    const boss = cb.getBossTarget();
+    if (!boss.active) return;
+    this.bossThunderMarks += 1;
+    if (this.bossThunderMarks >= 3) {
+      this.bossThunderMarks = 0;
+      const isDivine = this.fusions.has("divine_thunder_edict");
+      const markSource: DamageSourceId = isDivine
+        ? "divine_thunder_edict"
+        : sourceHint ??
+          ((this.subArts.get("purple_palm_thunder") ?? 0) > 0
+            ? "purple_palm_thunder"
+            : this.mainArtId === "purple_seal"
+              ? "purple_seal"
+              : "heaven_needle");
+      const strikeDmg = (isDivine ? 220 : 105) * thunderMult * dmgMult;
+      this.lightningBolts.push({
+        x1: boss.x + (Math.random() - 0.5) * 1.4,
+        y1: 24,
+        z1: boss.z + (Math.random() - 0.5) * 1.4,
+        x2: boss.x,
+        y2: 0.4,
+        z2: boss.z,
+        color: isDivine ? "#C8B8FF" : "#7D6AC4",
+        life: isDivine ? 0.52 : 0.38,
+        maxLife: isDivine ? 0.52 : 0.38,
+        width: isDivine ? 1.2 : 0.45,
+        isDivine,
+        hasForks: isDivine,
+      });
+      this.spawnBloomLotus(
+        4,
+        boss.x,
+        0.16,
+        boss.z,
+        isDivine ? 5.2 : 3.2,
+        isDivine ? 0.55 : 0.38,
+        isDivine ? "#C8B8FF" : "#8B75D4",
+        0.8
+      );
+      if (isDivine) {
+        cb.onCinemaClimax?.(0.28, 0.38);
+        cb.onThunderVfx(0.22);
+        cb.onShockwave(boss.x, boss.z, 0.015);
+      }
+      cb.onBossDamage(strikeDmg, "thunder", markSource);
+    }
+  }
+
   triggerTalismanExplosion(x: number, z: number, damage: number, horde: HordeManager, cb: CombatCallbacks): void {
     this.spawnBloomLotus(4, x, 0.16, z, 3.8, 0.46, "#D9482B", 0.6);
     horde.spawnBurst(x, 0.8, z, 8, 0.92, 0.3, 0.2, 4.8, 0.34, true);
@@ -1211,6 +1292,7 @@ export class DivineArtsSystem {
     const gourdLv = this.passives.get("green_gourd") ?? 0;
     const fireMult = gourdLv >= 3 ? 1.18 : 1;
     const isMeditating = player.state === "meditating";
+    this.swordBossHitCooldown = Math.max(0, this.swordBossHitCooldown - dt);
 
     // 1. Update orbiting visual weapon(s) + Main Weapon active behavior
     for (let i = 0; i < this.swords.length; i++) {
@@ -1271,7 +1353,14 @@ export class DivineArtsSystem {
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - s.x, boss.z - s.z) <= boss.radius + 1.8) {
-          cb.onBossDamage(swordDmg * 1.1, "sword", "taibai_sword");
+          if (this.swordBossHitCooldown <= 0) {
+            const swarmScale = 1.05 + this.swords.length * 0.14;
+            cb.onBossDamage(swordDmg * swarmScale, "sword", "taibai_sword");
+            if (this.fusions.has("divine_thunder_edict")) {
+              this.addBossThunderMark(cb, dmgMult, thunderMult, "divine_thunder_edict");
+            }
+            this.swordBossHitCooldown = 0.34 * cdMult;
+          }
           hitSomething = true;
         }
         if (hitSomething) s.attackCooldown = 0.24 * cdMult;
@@ -1284,7 +1373,7 @@ export class DivineArtsSystem {
       if (this.discPulseTimer <= 0) {
         this.discPulseTimer = Math.max(0.75, 1.55 - this.mainLevel * 0.14) * cdMult;
         const r = 5.5 + (this.mainLevel - 1) * 0.85;
-        const dmg = (30 + this.mainLevel * 12) * dmgMult;
+        const dmg = (34 + this.mainLevel * 13) * dmgMult;
         this.spawnBloomLotus(3, player.x, 0.14, player.z, r * 1.05, 0.52, "#D8AE3A", 0.9);
         this.slashArcs.push({
           x: player.x,
@@ -1315,7 +1404,7 @@ export class DivineArtsSystem {
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - player.x, boss.z - player.z) <= r + boss.radius) {
-          cb.onBossDamage(dmg * 1.15, "array", "qiankun_disc");
+          cb.onBossDamage(dmg * (isMeditating ? 1.65 : 1.45), "array", "qiankun_disc");
         }
       }
     }
@@ -1332,6 +1421,8 @@ export class DivineArtsSystem {
           let aim = (k / shots) * Math.PI * 2 + elapsed;
           if (k === 0 && boss.active) {
             aim = Math.atan2(boss.z - player.z, boss.x - player.x);
+          } else if (k === 1 && boss.active && this.mainLevel >= 4) {
+            aim = Math.atan2(boss.z - player.z, boss.x - player.x) + 0.08;
           } else if (near.length > 0) {
             const target = horde.monsters[near[k % near.length]];
             if (target) aim = Math.atan2(target.z - player.z, target.x - player.x);
@@ -1360,7 +1451,7 @@ export class DivineArtsSystem {
     if (this.mainArtId === "fire_furnace") {
       this.furnaceTimer -= dt;
       if (this.furnaceTimer <= 0) {
-        this.furnaceTimer = Math.max(1.15, 2.15 - this.mainLevel * 0.18) * cdMult;
+        this.furnaceTimer = Math.max(0.95, 1.72 - this.mainLevel * 0.15) * cdMult;
         const count = this.mainLevel >= 5 ? 4 : this.mainLevel >= 4 ? 3 : this.mainLevel >= 2 ? 2 : 1;
         const near = this.querySnapshot(horde, player.x, player.z, 13.0);
         const boss = cb.getBossTarget();
@@ -1389,7 +1480,7 @@ export class DivineArtsSystem {
             dz / flight,
             rad,
             flight,
-            (22 + this.mainLevel * 9) * fireMult * dmgMult,
+            (28 + this.mainLevel * 11) * fireMult * dmgMult,
             Math.atan2(dz, dx),
             "#E04A2A",
             999,
@@ -1523,7 +1614,7 @@ export class DivineArtsSystem {
             timer: 0,
             duration: 2.6,
             triggered: true,
-            damage: (24 + baguaLv * 11) * dmgMult,
+            damage: (32 + baguaLv * 14) * dmgMult,
             color: "#C59B27",
             source: "bagua_seal",
           });
@@ -1703,6 +1794,7 @@ export class DivineArtsSystem {
               width: 0.28,
             });
             cb.onBossDamage(dmg * 1.15, "thunder", "purple_palm_thunder");
+            this.addBossThunderMark(cb, dmgMult, thunderMult, "purple_palm_thunder");
             prevX = boss.x;
             prevY = 1.5;
             prevZ = boss.z;
@@ -1782,6 +1874,7 @@ export class DivineArtsSystem {
           }
           if (boss.active && Math.hypot(boss.x - tx, boss.z - tz) <= rad + boss.radius) {
             cb.onBossDamage(strikeDmg * 1.25, "thunder", "heaven_needle");
+            if (needleLv >= 4) this.addBossThunderMark(cb, dmgMult, thunderMult, "heaven_needle");
           }
         }
       }
@@ -1892,7 +1985,7 @@ export class DivineArtsSystem {
           const dx = m.x - player.x;
           const dz = m.z - player.z;
           const d = Math.hypot(dx, dz) || 1;
-          horde.damageMonster(idx, (28 + samLv * 11) * fireMult * dmgMult, "fire", (dx / d) * 6, (dz / d) * 6, cb.onKill, false, "samadhi_ring");
+          horde.damageMonster(idx, (38 + samLv * 15) * fireMult * dmgMult, "fire", (dx / d) * 6, (dz / d) * 6, cb.onKill, false, "samadhi_ring");
           if (samLv >= 3) {
             m.burnTimer = 2.5;
             m.burnDps = Math.max(m.burnDps, 12 + samLv * 4);
@@ -1901,7 +1994,7 @@ export class DivineArtsSystem {
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - player.x, boss.z - player.z) <= maxR + boss.radius) {
-          cb.onBossDamage((28 + samLv * 11) * fireMult * dmgMult * 1.1, "fire", "samadhi_ring");
+          cb.onBossDamage((38 + samLv * 15) * fireMult * dmgMult * 1.25, "fire", "samadhi_ring");
         }
       }
     }
@@ -1999,7 +2092,7 @@ export class DivineArtsSystem {
           }
           const boss = cb.getBossTarget();
           if (boss.active && Math.hypot(boss.x - p.x, boss.z - p.z) <= rad + boss.radius) {
-            cb.onBossDamage(p.damage, "fire", pSrc);
+            cb.onBossDamage(p.damage * 1.35, "fire", pSrc);
           }
         }
         this.releaseProjectileAt(i);
@@ -2042,7 +2135,12 @@ export class DivineArtsSystem {
       const boss = cb.getBossTarget();
       if (p.life > 0 && boss.active && !p.hitIds.has(-99) && Math.hypot(boss.x - p.x, boss.z - p.z) <= p.radius + boss.radius) {
         p.hitIds.add(-99);
-        cb.onBossDamage(p.damage, school, pSrc);
+        if (p.kind === "thunder_bolt_shot") {
+          cb.onBossDamage(p.damage * 1.28, school, pSrc);
+          this.addBossThunderMark(cb, dmgMult, thunderMult, pSrc);
+        } else {
+          cb.onBossDamage(p.damage, school, pSrc);
+        }
       }
     }
 

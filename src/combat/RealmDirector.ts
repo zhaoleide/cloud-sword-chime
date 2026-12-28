@@ -75,8 +75,24 @@ export class RealmDirector {
     };
   }
 
+  private getWorldHpMult(): number {
+    const world = getStageDef(this.stageId).world;
+    if (world === "divine") return 1.62;
+    if (world === "immortal") return 1.38;
+    if (world === "demon") return 1.22;
+    return 1.0;
+  }
+
+  private getWorldDmgMult(): number {
+    const world = getStageDef(this.stageId).world;
+    if (world === "divine") return 1.32;
+    if (world === "immortal") return 1.2;
+    if (world === "demon") return 1.12;
+    return 1.0;
+  }
+
   private getCalamityHpMult(): number {
-    return 1 + this.calamityLevel * 0.14;
+    return 1 + this.calamityLevel * 0.18;
   }
 
   private getCalamitySpeedMult(): number {
@@ -84,7 +100,7 @@ export class RealmDirector {
   }
 
   private getCalamityDmgMult(): number {
-    return 1 + this.calamityLevel * 0.1;
+    return 1 + this.calamityLevel * 0.11;
   }
 
   private acquireEnemyProj(
@@ -409,8 +425,8 @@ export class RealmDirector {
       progress: 0,
     };
     this.tideEndTime = curProg + 28;
-    const hpM = 1.35 * this.getCalamityHpMult();
-    const dmgM = 1.1 * this.getCalamityDmgMult();
+    const hpM = 1.35 * this.getWorldHpMult() * this.getCalamityHpMult();
+    const dmgM = 1.1 * this.getWorldDmgMult() * this.getCalamityDmgMult();
     const vanguard: MonsterKind =
       this.stageId === "bamboo"
         ? "bamboo_mantis"
@@ -424,12 +440,12 @@ export class RealmDirector {
       const k: MonsterKind = i % 3 === 0 ? vanguard : i % 7 === 0 ? "ember_imp" : "wolf";
       horde.spawnMonster(k, player.x + Math.cos(a) * 18, player.z + Math.sin(a) * 18, hpM, dmgM);
     }
-    horde.spawnMonster("shield_guard", player.x - 11, player.z - 11, 1.15 * this.getCalamityHpMult(), dmgM);
-    horde.spawnMonster("elite_warden", player.x + 12, player.z - 12, 1.2 * this.getCalamityHpMult(), dmgM);
+    horde.spawnMonster("shield_guard", player.x - 11, player.z - 11, 1.15 * this.getWorldHpMult() * this.getCalamityHpMult(), dmgM);
+    horde.spawnMonster("elite_warden", player.x + 12, player.z - 12, 1.2 * this.getWorldHpMult() * this.getCalamityHpMult(), dmgM);
   }
 
   private startCoreThunder(player: PlayerController): void {
-    const hp = Math.round(1800 * this.getCalamityHpMult());
+    const hp = Math.round(2800 * this.getWorldHpMult() * this.getCalamityHpMult());
     const corePos = this.clampToRealm(player.x, Math.max(-ARENA_RADIUS + 18, player.z - 13), 18);
     this.tribulation = {
       ...this.createIdleTribulation(),
@@ -452,7 +468,7 @@ export class RealmDirector {
   }
 
   private startNascentDemon(player: PlayerController, horde: HordeManager): void {
-    const hp = Math.round(3200 * this.getCalamityHpMult());
+    const hp = Math.round(5600 * this.getWorldHpMult() * this.getCalamityHpMult());
     const demonPos = this.clampToRealm(player.x + 10, player.z - 11, 18);
     this.tribulation = {
       ...this.createIdleTribulation(),
@@ -475,8 +491,8 @@ export class RealmDirector {
         "shadow_clone",
         player.x + Math.cos(a) * 12,
         player.z + Math.sin(a) * 12,
-        1.5 * this.getCalamityHpMult(),
-        1.2 * this.getCalamityDmgMult()
+        1.5 * this.getWorldHpMult() * this.getCalamityHpMult(),
+        1.2 * this.getWorldDmgMult() * this.getCalamityDmgMult()
       );
     }
   }
@@ -485,8 +501,24 @@ export class RealmDirector {
     const def = getStageDef(this.stageId);
     const bossKind: BossKind = def.bossKind;
     const bossName = def.bossName;
-    const hpByWorld = def.world === "divine" ? 7800 : def.world === "immortal" ? 6800 : def.world === "demon" ? 7200 : 6200;
-    const baseHp = this.stageId === "bamboo" ? 5800 : this.stageId === "sword_tomb" ? 6800 : this.stageId === "primordial_chaos" ? 8600 : hpByWorld;
+    const baseHpByStage: Partial<Record<StageId, number>> = {
+      terrace: 15500,
+      bamboo: 14500,
+      sword_tomb: 16800,
+      demon_abyss: 22500,
+      rosy_palace: 25500,
+      thunder_court: 30000,
+      primordial_chaos: 32000,
+    };
+    const hpByWorld =
+      def.world === "divine"
+        ? 28500
+        : def.world === "immortal"
+          ? 24000
+          : def.world === "demon"
+            ? 21000
+            : 15500;
+    const baseHp = baseHpByStage[this.stageId] ?? hpByWorld;
     const title = `化神飞升劫 · ${bossName}`;
     const subtitle = `${def.name} · ${def.mechanicName}破敌登仙`;
 
@@ -584,9 +616,10 @@ export class RealmDirector {
     // 3. Regular ambient horde spawning with behavioral archetypes
     const stageDef = getStageDef(this.stageId);
     const cap = norm >= 780 ? 1150 : norm >= 600 ? 680 : norm >= 360 ? 340 : norm >= 150 ? 160 : 85;
-    const baseRate = norm >= 780 ? 28 : norm >= 600 ? 18 : norm >= 360 ? 11 : norm >= 150 ? 6.5 : 3.8;
-    const hpMult = (1 + norm / 260) * this.getCalamityHpMult();
-    const dmgMult = (1 + norm / 520) * this.getCalamityDmgMult();
+    const paceRateMult = paceMode === "condensed" ? 1.28 : 1.0;
+    const baseRate = (norm >= 780 ? 28 : norm >= 600 ? 18 : norm >= 360 ? 11 : norm >= 150 ? 6.5 : 3.8) * paceRateMult;
+    const hpMult = (1 + norm / 260) * this.getWorldHpMult() * this.getCalamityHpMult();
+    const dmgMult = (1 + norm / 520) * this.getWorldDmgMult() * this.getCalamityDmgMult();
     const spdMult = stageDef.enemySpeedMult * this.getCalamitySpeedMult();
 
     this.spawnTimer -= dt;
@@ -837,7 +870,7 @@ export class RealmDirector {
             timer: 0,
             duration: 1.4,
             triggered: false,
-            damage: 24 * this.getCalamityDmgMult(),
+            damage: 24 * this.getWorldDmgMult() * this.getCalamityDmgMult(),
             color: "#5D5288",
           });
         }
@@ -864,7 +897,7 @@ export class RealmDirector {
       const dx = player.x - t.bossX;
       const dz = player.z - t.bossZ;
       const dist = Math.hypot(dx, dz) || 1;
-      const dmgM = this.getCalamityDmgMult();
+      const dmgM = this.getWorldDmgMult() * this.getCalamityDmgMult();
       const speed = isFinalAscensionBoss(t.bossKind)
         ? 2.4 + t.bossPhase * 0.55
         : t.bossKind === "inner_demon"
@@ -977,8 +1010,8 @@ export class RealmDirector {
           } else {
             this.fireEnemyFan(t.bossX, t.bossZ, aim, 10, 0.62, 11.5, 22 * dmgM, "#B83B2A");
             if (Math.random() < 0.5) {
-              horde.spawnMonster("wolf", t.bossX + 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
-              horde.spawnMonster("wolf", t.bossX - 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
+              horde.spawnMonster("wolf", t.bossX + 4, t.bossZ, 2.2 * this.getWorldHpMult() * this.getCalamityHpMult(), 1.3 * dmgM);
+              horde.spawnMonster("wolf", t.bossX - 4, t.bossZ, 2.2 * this.getWorldHpMult() * this.getCalamityHpMult(), 1.3 * dmgM);
             }
           }
         } else {
@@ -1013,8 +1046,8 @@ export class RealmDirector {
           }
           this.fireEnemyFan(t.bossX, t.bossZ, aim, fanCount, isAstral ? Math.PI / 6 : 0.36, 11.8, (isFire ? 21 : 19) * dmgM, projCol);
           if (t.bossPhase >= 2 && Math.random() < 0.45) {
-            horde.spawnMonster("wolf", t.bossX + 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
-            horde.spawnMonster("wolf", t.bossX - 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
+            horde.spawnMonster("wolf", t.bossX + 4, t.bossZ, 2.2 * this.getWorldHpMult() * this.getCalamityHpMult(), 1.3 * dmgM);
+            horde.spawnMonster("wolf", t.bossX - 4, t.bossZ, 2.2 * this.getWorldHpMult() * this.getCalamityHpMult(), 1.3 * dmgM);
           }
         }
       }
