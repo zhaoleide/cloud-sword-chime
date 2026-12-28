@@ -1,3 +1,4 @@
+import { getArenaRadiusAtAngle } from "../data/stagesData";
 import type { HudSnapshot } from "../types";
 
 function formatTime(sec: number): string {
@@ -182,60 +183,82 @@ export class HudOverlay {
     this.drawCompass(snap.compass);
   }
 
+  private traceRimPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, rimStyle: number, rBase: number): void {
+    ctx.beginPath();
+    if (rimStyle === 0) {
+      ctx.arc(cx, cy, rBase, 0, Math.PI * 2);
+      return;
+    }
+    const segs = rimStyle === 2 ? 8 : 64;
+    for (let i = 0; i <= segs; i++) {
+      const a = rimStyle === 2 ? (i / segs) * Math.PI * 2 + Math.PI / 8 : (i / segs) * Math.PI * 2;
+      const r = getArenaRadiusAtAngle(a, rimStyle, rBase);
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+
   private drawCompass(c: HudSnapshot["compass"]): void {
     const ctx = this.compassCtx;
     const size = 208;
     const cx = size * 0.5;
     const cy = size * 0.5;
-    const maxR = 94;
-    const scale = 88 / Math.max(1, c.arenaRadius);
-    const isDark = c.realmId === "core" || c.realmId === "nascent";
+    const maxR = 92;
+    const scale = 86 / Math.max(1, c.arenaRadius);
+    const isDark = c.isDarkScene || c.world === "demon" || c.world === "divine";
     this.compassWrap.classList.toggle("is-dark", isDark);
+    this.root.classList.toggle("is-dark-hud", isDark);
+
+    const palette =
+      c.world === "demon"
+        ? { bg0: "rgba(48, 22, 28, 0.90)", bg1: "rgba(24, 12, 16, 0.92)", rimOuter: "rgba(214, 78, 56, 0.72)", rimInner: "rgba(232, 166, 72, 0.45)", spoke: "rgba(235, 198, 178, 0.16)", ring: "rgba(228, 108, 72, 0.44)", text: "rgba(248, 228, 210, 0.9)" }
+        : c.world === "immortal"
+          ? { bg0: "rgba(238, 249, 248, 0.92)", bg1: "rgba(202, 228, 226, 0.90)", rimOuter: "rgba(48, 128, 122, 0.66)", rimInner: "rgba(208, 168, 72, 0.62)", spoke: "rgba(42, 92, 96, 0.16)", ring: "rgba(56, 148, 140, 0.44)", text: "rgba(32, 74, 78, 0.88)" }
+          : c.world === "divine"
+            ? { bg0: "rgba(26, 36, 62, 0.90)", bg1: "rgba(14, 20, 38, 0.92)", rimOuter: "rgba(228, 188, 86, 0.78)", rimInner: "rgba(154, 198, 255, 0.44)", spoke: "rgba(230, 212, 152, 0.18)", ring: "rgba(232, 192, 82, 0.42)", text: "rgba(250, 236, 192, 0.92)" }
+            : isDark
+              ? { bg0: "rgba(44, 52, 61, 0.88)", bg1: "rgba(18, 22, 28, 0.90)", rimOuter: "rgba(197, 155, 39, 0.62)", rimInner: "rgba(235, 222, 192, 0.34)", spoke: "rgba(232, 220, 194, 0.16)", ring: "rgba(118, 198, 194, 0.36)", text: "rgba(240, 232, 212, 0.86)" }
+              : { bg0: "rgba(246, 241, 229, 0.92)", bg1: "rgba(213, 203, 181, 0.88)", rimOuter: "rgba(58, 52, 42, 0.62)", rimInner: "rgba(197, 155, 39, 0.56)", spoke: "rgba(58, 52, 42, 0.18)", ring: "rgba(43, 122, 120, 0.42)", text: "rgba(58, 52, 42, 0.82)" };
 
     ctx.clearRect(0, 0, size, size);
 
-    // 1. Song-Yuan parchment disc (adapts to muted slate-parchment in night realms)
+    // 1. Shaped parchment/obsidian/jade/starfield compass body matching exact realm rimStyle
     ctx.save();
     const bg = ctx.createRadialGradient(cx, cy, 8, cx, cy, maxR);
-    if (isDark) {
-      bg.addColorStop(0, "rgba(44, 52, 61, 0.88)");
-      bg.addColorStop(0.75, "rgba(30, 36, 44, 0.88)");
-      bg.addColorStop(1, "rgba(18, 22, 28, 0.90)");
-    } else {
-      bg.addColorStop(0, "rgba(246, 241, 229, 0.92)");
-      bg.addColorStop(0.75, "rgba(235, 228, 211, 0.88)");
-      bg.addColorStop(1, "rgba(213, 203, 181, 0.88)");
-    }
+    bg.addColorStop(0, palette.bg0);
+    bg.addColorStop(1, palette.bg1);
     ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+    this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR);
     ctx.fill();
 
-    // Clip interior markers inside the double rim so extreme boundary positions never spill out
+    // Clip interior markers inside shaped double rim
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, maxR - 2.5, 0, Math.PI * 2);
+    this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR - 2.5);
     ctx.clip();
 
-    // 2. Subtle 8-road spokes & concentric zone rings (26u Taiji, 92u Eight Roads)
-    ctx.strokeStyle = isDark ? "rgba(232, 220, 194, 0.16)" : "rgba(58, 52, 42, 0.18)";
-    ctx.lineWidth = 1.4;
-    for (let k = 0; k < 8; k++) {
-      const a = k * (Math.PI / 4);
+    // 2. Subtle spokes & concentric rings
+    ctx.strokeStyle = palette.spoke;
+    ctx.lineWidth = 1.3;
+    const spokes = c.rimStyle === 3 ? 4 : 8;
+    for (let k = 0; k < spokes; k++) {
+      const a = k * ((Math.PI * 2) / spokes);
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (22 * scale), cy + Math.sin(a) * (22 * scale));
+      ctx.moveTo(cx + Math.cos(a) * (18 * scale), cy + Math.sin(a) * (18 * scale));
       ctx.lineTo(cx + Math.cos(a) * (126 * scale), cy + Math.sin(a) * (126 * scale));
       ctx.stroke();
     }
 
     ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = isDark ? "rgba(118, 198, 194, 0.36)" : "rgba(43, 122, 120, 0.42)";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = palette.ring;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(cx, cy, 26 * scale, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(cx, cy, 92 * scale, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 82 * scale, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -273,19 +296,14 @@ export class HudOverlay {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-      } else if (z.kind === "sword_stele") {
-        ctx.fillStyle = isDark ? "rgba(218, 146, 86, 0.9)" : "rgba(179, 106, 52, 0.85)";
+      } else if (z.kind === "sword_stele" || z.kind === "abyss_obelisk" || z.kind === "thunder_pillar") {
+        ctx.fillStyle = z.color;
         ctx.fillRect(zx - 3.6, zz - 3.6, 7.2, 7.2);
         ctx.strokeStyle = isDark ? "#1c2228" : "#f6f1e5";
         ctx.lineWidth = 1;
         ctx.strokeRect(zx - 3.6, zz - 3.6, 7.2, 7.2);
       } else {
-        ctx.strokeStyle =
-          z.kind === "bamboo_vortex"
-            ? isDark ? "#5cc29b" : "#3b8b6c"
-            : z.kind === "frost_lotus"
-              ? isDark ? "#7bc2ed" : "#4f8cb8"
-              : isDark ? "#5ec4bf" : "#2b7a78";
+        ctx.strokeStyle = z.color;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.arc(zx, zz, 4.2, 0, Math.PI * 2);
@@ -297,14 +315,14 @@ export class HudOverlay {
     if (c.boss) {
       const bx = cx + c.boss.x * scale;
       const bz = cy + c.boss.z * scale;
-      ctx.strokeStyle = `rgba(210, 74, 54, ${(0.38 + pulse * 0.55).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(220, 74, 54, ${(0.38 + pulse * 0.55).toFixed(2)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(bx, bz, 8.5 + pulse * 4.5, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.fillStyle = "#c43f2d";
-      ctx.strokeStyle = isDark ? "#f6efe2" : "#f8f0e2";
+      ctx.strokeStyle = "#f8f0e2";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(bx, bz, 5.2, 0, Math.PI * 2);
@@ -312,7 +330,7 @@ export class HudOverlay {
       ctx.stroke();
     }
 
-    // 7. Player directional jade arrow (crisp dark+ivory outline stays readable even overlapping Boss)
+    // 7. Player directional jade arrow (high-contrast double stroke)
     const yaw = Math.atan2(c.facingZ, c.facingX);
     ctx.save();
     ctx.translate(px, pz);
@@ -335,43 +353,27 @@ export class HudOverlay {
     ctx.restore();
     ctx.restore(); // end interior clip
 
-    // 3. Double ink & muted gold rim + 8 cardinal/diagonal ticks
-    ctx.strokeStyle = isDark ? "rgba(197, 155, 39, 0.62)" : "rgba(58, 52, 42, 0.62)";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+    // 3. Shaped double rim + North glyph
+    ctx.strokeStyle = palette.rimOuter;
+    ctx.lineWidth = 2.6;
+    this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR);
     ctx.stroke();
 
-    ctx.strokeStyle = isDark ? "rgba(235, 222, 192, 0.34)" : "rgba(197, 155, 39, 0.56)";
+    ctx.strokeStyle = palette.rimInner;
     ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, maxR - 4.5, 0, Math.PI * 2);
+    this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR - 4.5);
     ctx.stroke();
 
-    for (let k = 0; k < 8; k++) {
-      const a = k * (Math.PI / 4);
-      const isCard = k % 2 === 0;
-      const r0 = maxR - (isCard ? 10 : 6);
-      ctx.strokeStyle = isDark
-        ? isCard ? "rgba(235, 222, 192, 0.66)" : "rgba(235, 222, 192, 0.34)"
-        : isCard ? "rgba(58, 52, 42, 0.66)" : "rgba(58, 52, 42, 0.36)";
-      ctx.lineWidth = isCard ? 2 : 1.2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR);
-      ctx.stroke();
-    }
-
-    ctx.fillStyle = isDark ? "rgba(240, 232, 212, 0.86)" : "rgba(58, 52, 42, 0.78)";
+    ctx.fillStyle = palette.text;
     ctx.font = '600 14px "Songti SC", "STSong", serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("北", cx, cy - maxR + 18);
+    ctx.fillText("北", cx, cy - maxR + 20);
     ctx.restore();
 
-    // 8. Zone subtitle tag
+    // 8. Map name + zone subtitle tag
     const dist = Math.hypot(c.playerX, c.playerZ);
-    const zoneName = dist < 26 ? "太极主坛" : dist < 92 ? "八方古道" : "云崖外环";
-    this.compassTag.textContent = hasShrine ? `${zoneName} · 奇遇显现` : zoneName;
+    const zoneLabel = dist < 26 ? "内坛" : dist < 92 ? "中域" : "外崖";
+    this.compassTag.textContent = hasShrine ? `${c.stageName} · 奇遇显现` : `${c.stageName} · ${zoneLabel}`;
   }
 }

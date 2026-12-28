@@ -53,10 +53,12 @@ const MAX_ORBIT_SWORDS = 6;
 const RIBBON_SEGS = 17;
 
 function zoneMotif(kind: StageZone["kind"]): number {
-  if (kind === "taiji_spring") return 1;
-  if (kind === "bamboo_vortex") return 2;
-  if (kind === "sword_stele") return 3;
-  if (kind === "frost_lotus") return 4;
+  if (kind === "taiji_spring" || kind === "blood_fountain") return 1;
+  if (kind === "bamboo_vortex" || kind === "cloud_conduit") return 2;
+  if (kind === "sword_stele" || kind === "abyss_obelisk" || kind === "thunder_pillar") return 3;
+  if (kind === "frost_lotus" || kind === "celestial_lotus") return 4;
+  if (kind === "lava_geyser") return 5;
+  if (kind === "star_nexus" || kind === "chaos_eye") return 7;
   return 7;
 }
 

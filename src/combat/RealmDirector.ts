@@ -1,16 +1,11 @@
 import { ARENA_RADIUS, getDurationScale } from "../data/realmsData";
-import { getStageDef } from "../data/stagesData";
+import { clampPointToStage, getStageDef } from "../data/stagesData";
 import type { ActiveProjectile, BossKind, HazardCircle, MonsterKind, PaceMode, RealmId, StageId, StageZone, TribulationState } from "../types";
 import type { HordeManager, KillCallbackPayload } from "./HordeManager";
 import type { PlayerController } from "./PlayerController";
 
 export function isFinalAscensionBoss(kind: BossKind): boolean {
-  return (
-    kind === "primordial_dragon" ||
-    kind === "bamboo_spirit" ||
-    kind === "sword_colossus" ||
-    kind === "frost_serpent"
-  );
+  return kind !== "none" && kind !== "heart_sword" && kind !== "inner_demon";
 }
 
 export interface DirectorCallbacks {
@@ -22,6 +17,7 @@ export interface DirectorCallbacks {
   onVictory: () => void;
   onFrostBurst?: (x: number, z: number) => void;
   onSteleBurst?: (x: number, z: number) => void;
+  onZoneBlast?: (kind: "lava" | "abyss" | "lotus" | "cloud" | "star" | "thunder" | "chaos", x: number, z: number) => void;
   onBossPhaseChange?: (bossKind: BossKind, phase: number) => void;
   onEncounterOpen?: () => void;
   onNotice?: (text: string, duration: number) => void;
@@ -53,11 +49,7 @@ export class RealmDirector {
   private readonly queryBuf: number[] = [];
 
   private clampToRealm(x: number, z: number, margin = 18): { x: number; z: number } {
-    const maxR = Math.max(8, ARENA_RADIUS - margin);
-    const d = Math.hypot(x, z);
-    if (d <= maxR) return { x, z };
-    const s = maxR / d;
-    return { x: x * s, z: z * s };
+    return clampPointToStage(x, z, getStageDef(this.stageId).rimStyle, margin);
   }
 
   private createIdleTribulation(): TribulationState {
@@ -187,101 +179,96 @@ export class RealmDirector {
 
   private seedInitialZones(): void {
     const def = getStageDef(this.stageId);
-    if (this.stageId === "terrace") {
-      const spots = [
-        { x: 6, z: -5 },
-        { x: -42, z: -38 },
-        { x: 46, z: -42 },
-        { x: -48, z: 44 },
-        { x: 52, z: 36 },
-      ];
-      for (const s of spots) {
-        this.zones.push({
-          id: this.nextZoneId++,
-          kind: "taiji_spring",
-          x: s.x,
-          z: s.z,
-          vx: 0,
-          vz: 0,
-          radius: 4.2,
-          charge: 0,
-          cooldown: 0,
-          life: 32,
-          maxLife: 32,
-          color: def.accentColor,
-        });
+    const pushSpot = (
+      kind: StageZone["kind"],
+      x: number,
+      z: number,
+      radius: number,
+      life = 9999,
+      vx = 0,
+      vz = 0,
+      color = def.accentColor
+    ) => {
+      const p = this.clampToRealm(x, z, 18);
+      this.zones.push({
+        id: this.nextZoneId++,
+        kind,
+        x: p.x,
+        z: p.z,
+        vx,
+        vz,
+        radius,
+        charge: 0,
+        cooldown: 0,
+        life,
+        maxLife: life,
+        color,
+      });
+    };
+
+    const ring6 = [
+      { x: 9, z: -6 },
+      { x: -12, z: 7 },
+      { x: 46, z: -42 },
+      { x: -48, z: -38 },
+      { x: 52, z: 48 },
+      { x: -44, z: 54 },
+    ];
+
+    switch (this.stageId) {
+      case "terrace":
+        for (const s of [{ x: 6, z: -5 }, { x: -42, z: -38 }, { x: 46, z: -42 }, { x: -48, z: 44 }, { x: 52, z: 36 }]) {
+          pushSpot("taiji_spring", s.x, s.z, 4.2, 32);
+        }
+        break;
+      case "bamboo": {
+        const rings = [11, 40, 48, 66, 82, 92, 102];
+        for (let i = 0; i < rings.length; i++) {
+          const a = (i / rings.length) * Math.PI * 2 + (i === 0 ? -0.4 : 0.25);
+          pushSpot("bamboo_vortex", Math.cos(a) * rings[i], Math.sin(a) * rings[i], 3.6, 9999, Math.cos(a + 1.2) * 2.8, Math.sin(a + 1.2) * 2.8);
+        }
+        break;
       }
-    } else if (this.stageId === "bamboo") {
-      const rings = [11, 40, 48, 66, 82, 92, 102];
-      for (let i = 0; i < rings.length; i++) {
-        const a = (i / rings.length) * Math.PI * 2 + (i === 0 ? -0.4 : 0.25);
-        const r = rings[i];
-        this.zones.push({
-          id: this.nextZoneId++,
-          kind: "bamboo_vortex",
-          x: Math.cos(a) * r,
-          z: Math.sin(a) * r,
-          vx: Math.cos(a + 1.2) * 2.8,
-          vz: Math.sin(a + 1.2) * 2.8,
-          radius: 3.6,
-          charge: 0,
-          cooldown: 0,
-          life: 9999,
-          maxLife: 9999,
-          color: def.accentColor,
-        });
-      }
-    } else if (this.stageId === "sword_tomb") {
-      const spots = [
-        { x: 0, z: -12 },
-        { x: 38, z: -34 },
-        { x: -44, z: -28 },
-        { x: 64, z: 22 },
-        { x: -62, z: 36 },
-        { x: 18, z: -88 },
-        { x: -24, z: 86 },
-      ];
-      for (const s of spots) {
-        this.zones.push({
-          id: this.nextZoneId++,
-          kind: "sword_stele",
-          x: s.x,
-          z: s.z,
-          vx: 0,
-          vz: 0,
-          radius: 4.2,
-          charge: 0,
-          cooldown: 0,
-          life: 9999,
-          maxLife: 9999,
-          color: def.accentColor,
-        });
-      }
-    } else if (this.stageId === "frost_abyss") {
-      const spots = [
-        { x: 8, z: -6 },
-        { x: -11, z: 7 },
-        { x: 48, z: -46 },
-        { x: -52, z: -40 },
-        { x: 56, z: 54 },
-        { x: -46, z: 62 },
-      ];
-      for (const s of spots) {
-        this.zones.push({
-          id: this.nextZoneId++,
-          kind: "frost_lotus",
-          x: s.x,
-          z: s.z,
-          vx: 0,
-          vz: 0,
-          radius: 4.8,
-          charge: 0,
-          cooldown: 0,
-          life: 30,
-          maxLife: 30,
-          color: def.accentColor,
-        });
-      }
+      case "sword_tomb":
+        for (const s of [{ x: 0, z: -12 }, { x: 38, z: -34 }, { x: -44, z: -28 }, { x: 64, z: 22 }, { x: -62, z: 36 }, { x: 18, z: -88 }, { x: -24, z: 86 }]) {
+          pushSpot("sword_stele", s.x, s.z, 4.2);
+        }
+        break;
+      case "lava_hell":
+        for (const s of ring6) pushSpot("lava_geyser", s.x, s.z, 4.6, 9999, 0, 0, "#F06424");
+        break;
+      case "blood_sea":
+        for (const s of [{ x: 0, z: -10 }, { x: 0, z: 48 }, { x: 0, z: -56 }, { x: 54, z: 0 }, { x: -54, z: 0 }, { x: 42, z: 42 }]) {
+          pushSpot("blood_fountain", s.x, s.z, 4.8, 9999, 0, 0, "#D4364A");
+        }
+        break;
+      case "demon_abyss":
+        for (const s of ring6) pushSpot("abyss_obelisk", s.x, s.z, 4.4, 9999, 0, 0, "#9E6BFF");
+        break;
+      case "frost_abyss":
+        for (const s of ring6) pushSpot("frost_lotus", s.x, s.z, 4.8, 30);
+        break;
+      case "jade_lotus":
+        for (const s of [{ x: 0, z: -10 }, { x: 0, z: 46 }, { x: 48, z: 0 }, { x: -48, z: 0 }, { x: 38, z: -42 }, { x: -40, z: 42 }]) {
+          pushSpot("celestial_lotus", s.x, s.z, 4.6, 9999, 0, 0, "#4AD0B8");
+        }
+        break;
+      case "rosy_palace":
+        for (const s of [{ x: 8, z: -7 }, { x: -12, z: -4 }, { x: 36, z: -36 }, { x: -36, z: -36 }, { x: 36, z: 36 }, { x: -36, z: 36 }, { x: 0, z: -72 }]) {
+          pushSpot("cloud_conduit", s.x, s.z, 4.2, 9999, 0, 0, "#EAB24B");
+        }
+        break;
+      case "star_altar":
+        for (const s of [{ x: 0, z: -11 }, { x: 0, z: 52 }, { x: 0, z: -58 }, { x: 52, z: 0 }, { x: -52, z: 0 }]) {
+          pushSpot("star_nexus", s.x, s.z, 4.8, 9999, 0, 0, "#F5CA5C");
+        }
+        break;
+      case "thunder_court":
+        for (const s of ring6) pushSpot("thunder_pillar", s.x, s.z, 4.4, 9999, 0, 0, "#BD8BFF");
+        break;
+      case "primordial_chaos":
+        for (const s of ring6) pushSpot("chaos_eye", s.x, s.z, 5.0, 9999, 0, 0, "#EBC45E");
+        break;
     }
   }
 
@@ -495,31 +482,13 @@ export class RealmDirector {
   }
 
   private startDragonAscension(player: PlayerController): void {
-    let bossKind: BossKind = "primordial_dragon";
-    let bossName = "太古浊龙";
-    let baseHp = 6200;
-    let title = "化神飞升劫 · 太古浊龙";
-    let subtitle = "浊龙现世，斩破墨海即可飞升";
-
-    if (this.stageId === "bamboo") {
-      bossKind = "bamboo_spirit";
-      bossName = "青竹剑灵";
-      baseHp = 5800;
-      title = "化神飞升劫 · 青竹剑灵";
-      subtitle = "翠竹化剑，破除风涡剑环即可飞升";
-    } else if (this.stageId === "sword_tomb") {
-      bossKind = "sword_colossus";
-      bossName = "万古剑魔";
-      baseHp = 6800;
-      title = "化神飞升劫 · 万古剑魔";
-      subtitle = "古剑齐鸣，借碑共鸣破其剑域";
-    } else if (this.stageId === "frost_abyss") {
-      bossKind = "frost_serpent";
-      bossName = "玄冥冰蛟";
-      baseHp = 6500;
-      title = "化神飞升劫 · 玄冥冰蛟";
-      subtitle = "寒潭破冰，入定引莲碎其冰鳞";
-    }
+    const def = getStageDef(this.stageId);
+    const bossKind: BossKind = def.bossKind;
+    const bossName = def.bossName;
+    const hpByWorld = def.world === "divine" ? 7800 : def.world === "immortal" ? 6800 : def.world === "demon" ? 7200 : 6200;
+    const baseHp = this.stageId === "bamboo" ? 5800 : this.stageId === "sword_tomb" ? 6800 : this.stageId === "primordial_chaos" ? 8600 : hpByWorld;
+    const title = `化神飞升劫 · ${bossName}`;
+    const subtitle = `${def.name} · ${def.mechanicName}破敌登仙`;
 
     const hp = Math.round(baseHp * this.getCalamityHpMult());
     const bossPos = this.clampToRealm(player.x, Math.max(-ARENA_RADIUS + 18, player.z - 12), 18);
@@ -678,6 +647,11 @@ export class RealmDirector {
 
     // 3b. Update interactive Stage Zones (incl. Encounter Shrine!)
     player.inTaijiSpring = false;
+    player.inBloodFountain = false;
+    player.inStarNexus = false;
+    player.chaosLawBonus = false;
+    player.onCrossCauseway =
+      this.stageId === "star_altar" && (Math.abs(player.x) < 5.0 || Math.abs(player.z) < 5.0);
     this.zoneSpawnTimer -= dt;
     if (this.zoneSpawnTimer <= 0 && (this.stageId === "terrace" || this.stageId === "frost_abyss")) {
       this.zoneSpawnTimer = 14.0;
@@ -722,6 +696,82 @@ export class RealmDirector {
         }
       } else if (zObj.kind === "taiji_spring") {
         if (distPlayer <= zObj.radius) player.inTaijiSpring = true;
+      } else if (zObj.kind === "blood_fountain") {
+        if (distPlayer <= zObj.radius) player.inBloodFountain = true;
+      } else if (zObj.kind === "lava_geyser") {
+        if (distPlayer <= zObj.radius + 2.0) player.lavaBuffTimer = Math.max(player.lavaBuffTimer, 4.5);
+        zObj.charge = Math.min(1, zObj.charge + dt / 6.0);
+        if (zObj.charge >= 1) {
+          zObj.charge = 0;
+          cb.onZoneBlast?.("lava", zObj.x, zObj.z);
+        }
+      } else if (zObj.kind === "abyss_obelisk") {
+        if (zObj.cooldown <= 0 && distPlayer <= zObj.radius && player.state === "meditating") {
+          zObj.charge = Math.min(1, zObj.charge + dt / 0.7);
+          if (zObj.charge >= 1) {
+            zObj.charge = 0;
+            zObj.cooldown = 6.5;
+            player.swordIntent = Math.min(1, player.swordIntent + 0.35);
+            cb.onZoneBlast?.("abyss", zObj.x, zObj.z);
+            cb.onNotice?.("镇魔净化 · 紫雷荡渊", 1.7);
+          }
+        } else if (zObj.charge > 0) {
+          zObj.charge = Math.max(0, zObj.charge - dt * 0.75);
+        }
+      } else if (zObj.kind === "celestial_lotus") {
+        if (distPlayer <= zObj.radius) {
+          player.heal(2.5 * dt);
+          zObj.charge = Math.min(1, zObj.charge + dt / 2.2);
+          if (zObj.charge >= 1) {
+            zObj.charge = 0;
+            cb.onZoneBlast?.("lotus", zObj.x, zObj.z);
+          }
+        } else if (zObj.charge > 0) {
+          zObj.charge = Math.max(0, zObj.charge - dt * 0.5);
+        }
+      } else if (zObj.kind === "cloud_conduit") {
+        if (zObj.cooldown <= 0 && distPlayer <= zObj.radius && (player.state === "dashing" || player.state === "cleaving")) {
+          zObj.cooldown = 4.5;
+          player.dashCooldown = 0;
+          player.windBuffTimer = Math.max(player.windBuffTimer, 2.5);
+          cb.onZoneBlast?.("cloud", zObj.x, zObj.z);
+          cb.onNotice?.("凌霄仙风 · 剑随云起", 1.5);
+        }
+      } else if (zObj.kind === "star_nexus") {
+        if (distPlayer <= zObj.radius) {
+          player.inStarNexus = true;
+          zObj.charge = Math.min(1, zObj.charge + dt / 1.8);
+          if (zObj.charge >= 1) {
+            zObj.charge = 0;
+            cb.onZoneBlast?.("star", zObj.x, zObj.z);
+          }
+        }
+      } else if (zObj.kind === "thunder_pillar") {
+        if (zObj.cooldown <= 0 && distPlayer <= zObj.radius + 1.2 && distPlayer >= zObj.radius * 0.45) {
+          zObj.cooldown = 6.0;
+          player.swordIntent = Math.min(1, player.swordIntent + 0.5);
+          cb.onNotice?.("天罚借雷 · 剑意半盈", 1.5);
+        }
+        zObj.charge = Math.min(1, zObj.charge + dt / 7.0);
+        if (zObj.charge >= 1) {
+          zObj.charge = 0;
+          cb.onZoneBlast?.("thunder", zObj.x, zObj.z);
+        }
+      } else if (zObj.kind === "chaos_eye") {
+        if (distPlayer <= zObj.radius) {
+          player.chaosLawBonus = true;
+          if (zObj.cooldown <= 0 && player.state === "meditating") {
+            zObj.charge = Math.min(1, zObj.charge + dt / 0.8);
+            if (zObj.charge >= 1) {
+              zObj.charge = 0;
+              zObj.cooldown = 5.5;
+              cb.onZoneBlast?.("chaos", zObj.x, zObj.z);
+              cb.onNotice?.("鸿蒙造化 · 阴阳逆转", 1.8);
+            }
+          }
+        } else if (zObj.charge > 0) {
+          zObj.charge = Math.max(0, zObj.charge - dt * 0.6);
+        }
       } else if (zObj.kind === "bamboo_vortex") {
         zObj.x += zObj.vx * dt;
         zObj.z += zObj.vz * dt;
@@ -930,6 +980,41 @@ export class RealmDirector {
               horde.spawnMonster("wolf", t.bossX + 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
               horde.spawnMonster("wolf", t.bossX - 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
             }
+          }
+        } else {
+          // Bespoke attack patterns for Demon / Immortal / Divine bosses
+          t.bossAttackTimer = t.bossPhase === 3 ? 1.75 : 2.25;
+          const isFire = t.bossKind === "flame_dragon" || t.bossKind === "blood_asura";
+          const isAstral = t.bossKind === "astral_dragon" || t.bossKind === "chaos_progenitor" || t.bossKind === "thunder_deity";
+          const projCol =
+            t.bossKind === "flame_dragon" ? "#FF6E2B"
+            : t.bossKind === "blood_asura" ? "#DF2D44"
+            : t.bossKind === "abyss_lord" ? "#A774FF"
+            : t.bossKind === "lotus_immortal" ? "#66E0C8"
+            : t.bossKind === "celestial_general" ? "#F0C156"
+            : t.bossKind === "astral_dragon" ? "#8EC4FF"
+            : t.bossKind === "thunder_deity" ? "#CC9AFF"
+            : t.bossKind === "chaos_progenitor" ? "#F5D77A"
+            : "#8A76D0";
+          const fanCount = isAstral ? 12 : t.bossPhase >= 2 ? 10 : 7;
+          if (t.bossPhase === 1 || isAstral) {
+            this.hazards.push({
+              active: true,
+              kind: "boss_breath",
+              x: player.x + (Math.random() - 0.5) * 4,
+              z: player.z + (Math.random() - 0.5) * 4,
+              radius: 5.5,
+              timer: 0,
+              duration: 1.32,
+              triggered: false,
+              damage: (isAstral ? 28 : 26) * dmgM,
+              color: projCol,
+            });
+          }
+          this.fireEnemyFan(t.bossX, t.bossZ, aim, fanCount, isAstral ? Math.PI / 6 : 0.36, 11.8, (isFire ? 21 : 19) * dmgM, projCol);
+          if (t.bossPhase >= 2 && Math.random() < 0.45) {
+            horde.spawnMonster("wolf", t.bossX + 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
+            horde.spawnMonster("wolf", t.bossX - 4, t.bossZ, 2.2 * this.getCalamityHpMult(), 1.3 * dmgM);
           }
         }
       }

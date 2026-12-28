@@ -414,6 +414,62 @@ export class EntityRenderer {
         envTint = "#D2E4F2";
         envMix = 0.12;
         yBase = 1.45;
+      } else if (bk === "flame_dragon") {
+        tex = this.bossMesh.userData.dragon;
+        scale = 14.8;
+        aura = "#FF6E2B";
+        envTint = "#FF8B4A";
+        envMix = 0.52;
+        yBase = 1.65;
+      } else if (bk === "blood_asura") {
+        tex = this.bossMesh.userData.swordDemon;
+        scale = 14.0;
+        aura = "#E03248";
+        envTint = "#E05060";
+        envMix = 0.56;
+        yBase = 1.0;
+      } else if (bk === "abyss_lord") {
+        tex = this.bossMesh.userData.innerDemon;
+        scale = 13.8;
+        aura = "#9E6BFF";
+        envTint = "#B58CFF";
+        envMix = 0.48;
+        yBase = 1.0;
+      } else if (bk === "lotus_immortal") {
+        tex = this.bossMesh.userData.bambooSpirit;
+        scale = 13.6;
+        aura = "#58DFC8";
+        envTint = "#E2FAF4";
+        envMix = 0.36;
+        yBase = 1.25;
+      } else if (bk === "celestial_general") {
+        tex = this.bossMesh.userData.swordDemon;
+        scale = 14.2;
+        aura = "#F2CA6B";
+        envTint = "#FFE4A6";
+        envMix = 0.48;
+        yBase = 1.1;
+      } else if (bk === "astral_dragon") {
+        tex = this.bossMesh.userData.frostSerpent;
+        scale = 14.6;
+        aura = "#8BC2FF";
+        envTint = "#A8C8FF";
+        envMix = 0.52;
+        yBase = 1.5;
+      } else if (bk === "thunder_deity") {
+        tex = this.bossMesh.userData.innerDemon;
+        scale = 14.4;
+        aura = "#CA9CFF";
+        envTint = "#D9BDFF";
+        envMix = 0.5;
+        yBase = 1.1;
+      } else if (bk === "chaos_progenitor") {
+        tex = this.bossMesh.userData.dragon;
+        scale = 15.6;
+        aura = "#F5D77A";
+        envTint = "#F2DA94";
+        envMix = 0.46;
+        yBase = 1.8;
       }
 
       this.bossMat.uniforms.uMap.value = tex;

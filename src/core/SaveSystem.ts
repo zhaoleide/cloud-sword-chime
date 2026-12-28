@@ -9,7 +9,7 @@ export function createDefaultSave(): SaveData {
   return {
     swordSouls: 60, // Gentle initial gift so first cave visit feels welcoming
     selectedStage: "terrace",
-    unlockedStages: ["terrace"],
+    unlockedStages: [...STAGE_IDS],
     selectedMainArt: "taibai_sword",
     selectedRoot: "sword_mind",
     rootLevels: {
@@ -84,17 +84,11 @@ export class SaveSystem {
         ? Array.from(new Set(parsed.unlockedRealms.filter((x): x is RealmId => typeof x === "string") as RealmId[]))
         : ["qi"];
 
-      const unlockedStagesSet = new Set<StageId>(["terrace"]);
+      const unlockedStagesSet = new Set<StageId>(STAGE_IDS);
       if (Array.isArray(parsed.unlockedStages)) {
         for (const s of parsed.unlockedStages) {
           if (isValidStage(s)) unlockedStagesSet.add(s);
         }
-      }
-      // Automatically unlock stages earned by previous realm breakthroughs
-      if (unlockedRealms.includes("foundation")) unlockedStagesSet.add("bamboo");
-      if (unlockedRealms.includes("core")) unlockedStagesSet.add("sword_tomb");
-      if (unlockedRealms.includes("nascent") || unlockedRealms.includes("ascension")) {
-        unlockedStagesSet.add("frost_abyss");
       }
       const unlockedStages = Array.from(unlockedStagesSet);
       const selectedStage =
@@ -113,11 +107,15 @@ export class SaveSystem {
         isRelicId(parsed.selectedRelic) && unlockedRelics.includes(parsed.selectedRelic)
           ? parsed.selectedRelic
           : null;
-      const maxCalamity = Math.max(1, Math.min(9, Math.floor(Number(parsed.maxCalamity ?? 1) || 1)));
-      const calamityLevel = Math.max(0, Math.min(maxCalamity, Math.floor(Number(parsed.calamityLevel ?? 0) || 0)));
+      const rawMaxCal = Number(parsed.maxCalamity ?? 1);
+      const maxCalamity = Number.isFinite(rawMaxCal) ? Math.max(1, Math.min(9, Math.floor(rawMaxCal))) : 1;
+      const rawCal = Number(parsed.calamityLevel ?? 0);
+      const calamityLevel = Number.isFinite(rawCal) ? Math.max(0, Math.min(maxCalamity, Math.floor(rawCal))) : 0;
+      const rawSouls = Number(parsed.swordSouls ?? fallback.swordSouls);
+      const swordSouls = Number.isFinite(rawSouls) ? Math.max(0, Math.floor(rawSouls)) : fallback.swordSouls;
 
       return {
-        swordSouls: Math.max(0, Math.floor(Number(parsed.swordSouls ?? fallback.swordSouls) || 0)),
+        swordSouls,
         selectedStage,
         unlockedStages,
         selectedMainArt,

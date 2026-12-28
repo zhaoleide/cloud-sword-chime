@@ -29,6 +29,14 @@ const SPECS = [
   { name: "scenery-bamboo.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.06 },
   { name: "scenery-swords.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.06 },
   { name: "scenery-frost.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.06 },
+  { name: "scenery-lava-spire.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
+  { name: "scenery-bone-banner.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
+  { name: "scenery-demon-monolith.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
+  { name: "scenery-lotus-pavilion.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
+  { name: "scenery-jade-palace.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: true, edgeMargin: 0.055 },
+  { name: "scenery-star-pillar.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
+  { name: "scenery-thunder-halberd.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
+  { name: "scenery-chaos-sword.png", size: 512, low: 0.035, high: 0.22, softWhitePreserve: false, edgeMargin: 0.055 },
 ];
 
 function smoothstep(edge0, edge1, x) {

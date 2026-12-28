@@ -1,5 +1,6 @@
 import { SpatialGrid } from "../core/SpatialGrid";
 import { ARENA_RADIUS } from "../data/realmsData";
+import { getArenaRadiusAtAngle } from "../data/stagesData";
 import type { HitStreakVfx, MonsterKind, MonsterSlot, ParticleSlot, SchoolId, SpiritOrb } from "../types";
 
 export const MAX_MONSTERS = 1600;
@@ -32,6 +33,7 @@ export class HordeManager {
 
   activeCount = 0;
   totalKills = 0;
+  stageRimStyle: 0 | 1 | 2 | 3 = 0;
   onHitFeedback?: (school: SchoolId, isHeavy: boolean, isCounter: boolean) => void;
   onEnemyShoot?: (x: number, z: number, angle: number, speed: number, damage: number, color: string) => void;
 
@@ -667,7 +669,7 @@ export class HordeManager {
         m.x += m.vx * dt;
         m.z += m.vz * dt;
         const rr = Math.hypot(m.x, m.z);
-        const maxR = ARENA_RADIUS + 1.5;
+        const maxR = getArenaRadiusAtAngle(Math.atan2(m.z, m.x), this.stageRimStyle, ARENA_RADIUS) + 1.5;
         if (rr > maxR) {
           m.x *= maxR / rr;
           m.z *= maxR / rr;
@@ -708,7 +710,7 @@ export class HordeManager {
           m.x += m.lungeDirX * dashSpd * dt;
           m.z += m.lungeDirZ * dashSpd * dt;
           const lr = Math.hypot(m.x, m.z);
-          const lMaxR = ARENA_RADIUS + 1.5;
+          const lMaxR = getArenaRadiusAtAngle(Math.atan2(m.z, m.x), this.stageRimStyle, ARENA_RADIUS) + 1.5;
           if (lr > lMaxR) {
             m.x *= lMaxR / lr;
             m.z *= lMaxR / lr;
@@ -801,7 +803,7 @@ export class HordeManager {
       if (Math.abs(dx) > 0.08) m.facing = dx > 0 ? 1 : -1;
 
       const rr = Math.hypot(m.x, m.z);
-      const maxR = ARENA_RADIUS + 1.5;
+      const maxR = getArenaRadiusAtAngle(Math.atan2(m.z, m.x), this.stageRimStyle, ARENA_RADIUS) + 1.5;
       if (rr > maxR) {
         m.x *= maxR / rr;
         m.z *= maxR / rr;

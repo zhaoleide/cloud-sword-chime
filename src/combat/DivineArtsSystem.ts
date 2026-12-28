@@ -178,6 +178,7 @@ export class DivineArtsSystem {
   // Run-scoped & meta multipliers updated by GameEngine
   codexMasteryCount = 0;
   runDamageBonus = 0;
+  auraDmgMult = 1.0;
   cleaveRangeMult = 1.0;
   thunderRelicCdCut = 0;
 
@@ -372,6 +373,7 @@ export class DivineArtsSystem {
     for (let i = 0; i < MAX_BLOOM_LOTUS; i++) this.bloomLotuses[i].active = false;
     for (let i = 0; i < MAX_STAR_LINKS; i++) this.starLinks[i].active = false;
     this.runDamageBonus = 0;
+    this.auraDmgMult = 1.0;
 
     this.discPulseTimer = 0.5;
     this.sealShotTimer = 0.35;
@@ -440,7 +442,7 @@ export class DivineArtsSystem {
   }
 
   getGlobalDamageMult(playerRoot: string, rootLevel: number): number {
-    return 1 + (playerRoot === "purple_body" ? rootLevel * 0.06 : 0) + this.codexMasteryCount * 0.025 + this.runDamageBonus;
+    return (1 + (playerRoot === "purple_body" ? rootLevel * 0.06 : 0) + this.codexMasteryCount * 0.025 + this.runDamageBonus) * this.auraDmgMult;
   }
 
   private syncOrbiterCount(): void {
@@ -1175,7 +1177,7 @@ export class DivineArtsSystem {
   }
 
   update(dt: number, elapsed: number, player: PlayerController, horde: HordeManager, cb: CombatCallbacks): void {
-    const cdMult = this.getCooldownMult(player.root, player.rootLevel);
+    const cdMult = this.getCooldownMult(player.root, player.rootLevel) * (player.inBloodFountain ? 0.72 : 1.0);
     const dmgMult = this.getGlobalDamageMult(player.root, player.rootLevel);
     const thunderPassiveLv = this.passives.get("thunder_scripture") ?? 0;
     const thunderMult = thunderPassiveLv > 0 ? 1 + 0.14 + (thunderPassiveLv - 1) * 0.12 : 1;

@@ -1,0 +1,9 @@
+{
+  "install": "npm ci && (npx playwright install --with-deps chromium || npx playwright install chromium)",
+  "terminals": [
+    {
+      "name": "云深剑鸣 Dev",
+      "command": "npm run dev"
+    }
+  ]
+}

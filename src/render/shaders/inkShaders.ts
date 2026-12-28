@@ -53,7 +53,10 @@ void main() {
 export const GROUND_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uArenaRadius;
+uniform float uGroundStyle;
+uniform float uRimStyle;
 uniform vec3 uBaseColor;
+uniform vec3 uSecondaryColor;
 uniform vec3 uAccentColor;
 uniform vec3 uFogColor;
 uniform sampler2D uInkMap;
@@ -61,69 +64,316 @@ varying vec3 vWorldPos;
 varying vec2 vUv;
 ${NOISE_GLSL}
 
+float rimLimit(float ang, float rimStyle, float baseR) {
+  if (rimStyle > 0.5 && rimStyle < 1.5) {
+    return baseR * 0.955 + 7.5 * sin(ang * 3.0 + 0.7) + 4.5 * cos(ang * 5.0 - 0.4);
+  }
+  if (rimStyle >= 1.5 && rimStyle < 2.5) {
+    float stepA = 0.78539816;
+    float halfA = 0.39269908;
+    float sec = mod(ang + halfA, stepA) - halfA;
+    return (baseR * 0.935) / max(0.9238, cos(sec));
+  }
+  if (rimStyle >= 2.5) {
+    return baseR * 0.905 + 11.5 * cos(ang * 4.0);
+  }
+  return baseR;
+}
+
+float starLayer(vec2 uv, float scale, float seed) {
+  vec2 g = uv * scale;
+  vec2 id = floor(g);
+  vec2 f = fract(g) - 0.5;
+  float h = hash21(id + seed);
+  if (h < 0.86) return 0.0;
+  vec2 jitter = vec2(hash21(id * 1.7 + 3.1) - 0.5, hash21(id * 2.3 + 9.2) - 0.5) * 0.55;
+  float d = length(f - jitter);
+  float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + h * 4.0) + h * 37.0);
+  return (1.0 - smoothstep(0.015, 0.095, d)) * twinkle * (0.6 + 0.4 * fract(h * 13.7));
+}
+
 void main() {
   vec2 p = vWorldPos.xz;
   float dist = length(p);
-
-  // Rice-paper fiber texture & calm mineral grain (luminance kept < 0.83 to prevent bloom wash)
-  float fiberA = fbm(p * 0.35 + vec2(uTime * 0.008, 0.0));
-  float fiberB = vnoise(p * 4.8);
-  float paperGrain = (fiberA - 0.5) * 0.08 + (fiberB - 0.5) * 0.035;
-
-  // Fine ink compass / three-zone terrace rings (0-26 Taiji altar, 26-92 Eight Roads, 92-140 Cliff Outer Ring)
-  float ring1 = 1.0 - smoothstep(0.0, 0.22, abs(dist - 9.0));
-  float ring2 = 1.0 - smoothstep(0.0, 0.28, abs(dist - 22.0));
-  float ring3 = 1.0 - smoothstep(0.0, 0.36, abs(dist - 26.0));
-  float ring4 = 1.0 - smoothstep(0.0, 0.44, abs(dist - 54.0));
-  float ring5 = 1.0 - smoothstep(0.0, 0.56, abs(dist - 92.0));
-  float ring6 = 1.0 - smoothstep(0.0, 0.62, abs(dist - 126.0));
   float ang = atan(p.y, p.x);
-  float spoke = (1.0 - smoothstep(0.0, 0.018, abs(sin(ang * 4.0)))) * (1.0 - smoothstep(22.0, 23.5, dist)) * smoothstep(8.2, 9.6, dist);
-  float compass = (ring1 * 0.28 + ring2 * 0.32 + ring3 * 0.30 + ring4 * 0.30 + ring5 * 0.38 + ring6 * 0.30 + spoke * 0.20);
 
-  // Eight radial flagstone avenues (constant ~4.2u width with stone curbs & slab seams) running from altar to cliff ring
-  float sectorAng = mod(ang + 3.14159265 + 0.39269908, 0.78539816) - 0.39269908;
-  float perpDist = abs(sin(sectorAng)) * dist;
-  float roadSpan = smoothstep(21.5, 23.0, dist) * (1.0 - smoothstep(125.0, 127.0, dist));
-  float roadMask = (1.0 - smoothstep(1.80, 2.30, perpDist)) * roadSpan;
-  float roadEdge = (1.0 - smoothstep(0.0, 0.36, abs(perpDist - 2.10))) * roadSpan;
-  float stepSeam = (1.0 - smoothstep(0.0, 0.16, abs(fract(dist / 2.8) - 0.5) * 2.8)) * roadMask;
-  float outerRoadInk = roadEdge * 0.42 + stepSeam * 0.20 + roadMask * 0.08;
+  float fiberA = fbm(p * 0.28 + vec2(uTime * 0.006, 0.0));
+  float fiberB = vnoise(p * 4.2);
+  float paperGrain = (fiberA - 0.5) * 0.07 + (fiberB - 0.5) * 0.03;
 
-  // Faint ancient central taiji watermark
-  float cDist = dist / 8.8;
-  float yinYangLine = 0.0;
-  if (cDist < 1.0) {
-    float wave = sin(ang) * cDist * 0.5;
-    float sCurve = (1.0 - smoothstep(0.0, 0.04, abs(length(p - vec2(0.0, 4.4)) - 4.4))) * step(0.0, p.x)
-                 + (1.0 - smoothstep(0.0, 0.04, abs(length(p - vec2(0.0, -4.4)) - 4.4))) * step(p.x, 0.0);
-    yinYangLine = clamp(sCurve * 0.18 + (1.0 - smoothstep(0.0, 0.04, abs(cDist - 0.98))) * 0.22 + abs(wave) * 0.0, 0.0, 0.25);
+  vec3 col = uBaseColor;
+  float allowGlow = 0.0;
+
+  if (uGroundStyle < 0.5) {
+    // 0: 终南古观 — Song-Yuan Taiji Terrace & Eight Flagstone Avenues
+    float ring1 = 1.0 - smoothstep(0.0, 0.22, abs(dist - 9.0));
+    float ring2 = 1.0 - smoothstep(0.0, 0.28, abs(dist - 22.0));
+    float ring3 = 1.0 - smoothstep(0.0, 0.36, abs(dist - 26.0));
+    float ring4 = 1.0 - smoothstep(0.0, 0.44, abs(dist - 54.0));
+    float ring5 = 1.0 - smoothstep(0.0, 0.56, abs(dist - 92.0));
+    float ring6 = 1.0 - smoothstep(0.0, 0.62, abs(dist - 126.0));
+    float spoke = (1.0 - smoothstep(0.0, 0.018, abs(sin(ang * 4.0)))) * (1.0 - smoothstep(22.0, 23.5, dist)) * smoothstep(8.2, 9.6, dist);
+    float compass = (ring1 * 0.28 + ring2 * 0.32 + ring3 * 0.30 + ring4 * 0.30 + ring5 * 0.38 + ring6 * 0.30 + spoke * 0.20);
+    float sectorAng = mod(ang + 3.14159265 + 0.39269908, 0.78539816) - 0.39269908;
+    float perpDist = abs(sin(sectorAng)) * dist;
+    float roadSpan = smoothstep(21.5, 23.0, dist) * (1.0 - smoothstep(125.0, 127.0, dist));
+    float roadMask = (1.0 - smoothstep(1.80, 2.30, perpDist)) * roadSpan;
+    float roadEdge = (1.0 - smoothstep(0.0, 0.36, abs(perpDist - 2.10))) * roadSpan;
+    float stepSeam = (1.0 - smoothstep(0.0, 0.16, abs(fract(dist / 2.8) - 0.5) * 2.8)) * roadMask;
+    float outerRoadInk = roadEdge * 0.42 + stepSeam * 0.20 + roadMask * 0.08;
+    float cDist = dist / 8.8;
+    float yinYangLine = 0.0;
+    if (cDist < 1.0) {
+      float sCurve = (1.0 - smoothstep(0.0, 0.04, abs(length(p - vec2(0.0, 4.4)) - 4.4))) * step(0.0, p.x)
+                   + (1.0 - smoothstep(0.0, 0.04, abs(length(p - vec2(0.0, -4.4)) - 4.4))) * step(p.x, 0.0);
+      yinYangLine = clamp(sCurve * 0.18 + (1.0 - smoothstep(0.0, 0.04, abs(cDist - 0.98))) * 0.22, 0.0, 0.25);
+    }
+    float radialLine = (1.0 - smoothstep(0.0, 0.018, abs(sin(ang * 12.0)))) * smoothstep(9.0, 10.0, dist) * (1.0 - smoothstep(24.0, 26.5, dist));
+    float outerMoss = (fbm(p * 0.052 + vec2(11.3, -4.7)) - 0.34) * 0.30 * smoothstep(24.0, 48.0, dist) * (1.0 - roadMask * 0.65);
+    float inkLines = clamp(compass + yinYangLine + radialLine * 0.065 + outerRoadInk, 0.0, 0.58);
+    float edgeWash = smoothstep(78.0, uArenaRadius, dist);
+    col = mix(uBaseColor, uAccentColor, clamp(inkLines * 0.78 + edgeWash * 0.26 + max(0.0, outerMoss), 0.0, 0.88));
+    col += paperGrain;
+  } else if (uGroundStyle < 1.5) {
+    // 1: 听雨竹海 — Winding Forest Stepping-Stone Paths & Rippling Bamboo Brooks
+    float moss = fbm(p * 0.048 + vec2(4.2, -7.1));
+    col = mix(uBaseColor, uAccentColor * 1.15, clamp((moss - 0.30) * 0.55, 0.0, 0.52));
+    // Two organic meandering celadon streams
+    float brookA = abs(p.y - (sin(p.x * 0.042) * 26.0 + cos(p.x * 0.09) * 6.0 - 18.0));
+    float brookB = abs(p.x - (sin(p.y * 0.038 + 1.4) * 30.0 + 36.0));
+    float water = max(1.0 - smoothstep(3.2, 5.4, brookA), 1.0 - smoothstep(2.6, 4.6, brookB));
+    float bank = max(1.0 - smoothstep(4.6, 7.6, brookA), 1.0 - smoothstep(3.8, 6.6, brookB)) * (1.0 - water);
+    float ripple = sin((p.x + p.y) * 0.65 - uTime * 2.2) * 0.5 + 0.5;
+    // Winding S-curve mossy flagstone trail & wooden footbridge crossing brooks
+    float trailA = abs(p.x - sin(p.y * 0.055) * 18.0);
+    float trailB = abs(p.y - cos(p.x * 0.052) * 16.0);
+    float pathMask = max(1.0 - smoothstep(2.1, 3.3, trailA), 1.0 - smoothstep(2.1, 3.3, trailB));
+    float stepStones = step(0.18, sin(p.y * 0.9 + p.x * 0.2)) * pathMask;
+    col = mix(col, uAccentColor * 0.85, bank * 0.38);
+    col = mix(col, mix(uSecondaryColor * 0.82, uSecondaryColor * 1.18, ripple * 0.25), water * 0.78);
+    col = mix(col, vec3(0.84, 0.82, 0.74), pathMask * (0.48 + stepStones * 0.14) * (1.0 - water * 0.55));
+    // Subtle fallen bamboo leaf stipples
+    float leaves = step(0.76, vnoise(p * 0.85)) * (1.0 - water) * 0.16;
+    col = mix(col, uAccentColor * 0.68, leaves);
+    col += paperGrain * 0.85;
+  } else if (uGroundStyle < 2.5) {
+    // 2: 残阳剑冢 — Cracked Ochre Battlefield & Colossal Diagonal Sword-Chasm Fissures
+    float dirt = fbm(p * 0.055 + vec2(-3.2, 6.1));
+    col = mix(uBaseColor, uAccentColor * 1.25, clamp((dirt - 0.28) * 0.65, 0.0, 0.62));
+    float crackN = fbm(p * 0.095 + vec2(9.1, 2.3));
+    float microCrack = 1.0 - smoothstep(0.0, 0.042, abs(crackN - 0.50));
+    // Three giant ancient sword slashes carved across the battlefield
+    float c1 = abs((p.x * 0.82 + p.y * 0.57) - sin(p.y * 0.04) * 8.0);
+    float c2 = abs((p.x * -0.52 + p.y * 0.85) - 24.0 + cos(p.x * 0.05) * 6.0);
+    float c3 = abs((p.x * 0.94 - p.y * 0.34) + 34.0);
+    float slashCore = max(1.0 - smoothstep(0.8, 2.2, c1), max(1.0 - smoothstep(0.7, 1.9, c2), 1.0 - smoothstep(0.7, 1.9, c3)));
+    float slashRim = max(1.0 - smoothstep(1.8, 4.6, c1), max(1.0 - smoothstep(1.6, 4.0, c2), 1.0 - smoothstep(1.6, 4.0, c3))) * (1.0 - slashCore);
+    // Concentric battle ring scarred into stone
+    float scarRing = (1.0 - smoothstep(0.0, 0.45, abs(dist - 28.0))) * 0.45 + (1.0 - smoothstep(0.0, 0.55, abs(dist - 72.0))) * 0.38;
+    col = mix(col, uAccentColor * 0.62, clamp(microCrack * 0.48 + scarRing, 0.0, 0.72));
+    col = mix(col, uSecondaryColor * 1.15, slashRim * 0.62);
+    col = mix(col, vec3(0.18, 0.11, 0.09), slashCore * 0.86);
+    col += paperGrain * 0.9;
+  } else if (uGroundStyle < 3.5) {
+    // 3: 熔狱焚谷 — Deep Charcoal Basalt Slabs & Narrow Sharp Crimson-Orange Magma Fissures (NO creamy blobs!)
+    float rock = fbm(p * 0.08 + vec2(1.8, -5.2));
+    float rockDetail = vnoise(p * 0.55);
+    float plateCrack = abs(fbm(p * 0.072 + vec2(-6.3, 4.1)) - 0.50);
+    float pulse = 0.84 + 0.16 * sin(uTime * 2.0 + dist * 0.12);
+    float caldera = abs(dist - 28.0 + sin(ang * 5.0) * 3.8);
+    float magmaRiver = max(
+      1.0 - smoothstep(0.006, 0.028, plateCrack),
+      1.0 - smoothstep(0.9, 2.4, caldera)
+    );
+    float magmaRim = max(
+      1.0 - smoothstep(0.020, 0.068, plateCrack),
+      1.0 - smoothstep(2.0, 5.2, caldera)
+    ) * (1.0 - magmaRiver);
+    // Lift basalt midtone slightly in TRUE linear space (OutputPass applies gamma 2.2) so charcoal slabs match volcanic spires while keeping ink monsters readable
+    vec3 basalt = mix(vec3(0.022, 0.016, 0.015), vec3(0.068, 0.048, 0.042), clamp(rock * 0.78 + rockDetail * 0.28, 0.0, 1.0));
+    col = basalt + uAccentColor * (smoothstep(0.62, 0.94, rock) * 0.08);
+    col = mix(col, vec3(0.24, 0.018, 0.004), magmaRim * 0.78 * pulse);
+    col = mix(col, mix(vec3(0.84, 0.08, 0.008), vec3(0.96, 0.40, 0.03), magmaRiver * 0.62), magmaRiver * pulse);
+    allowGlow = magmaRiver * 0.78;
+  } else if (uGroundStyle < 4.5) {
+    // 4: 幽冥血海 — Rich Swirling Crimson Blood Sea & Carved Obsidian Bone Causeways
+    float wave = fbm(p * 0.072 + vec2(uTime * 0.14, -uTime * 0.11));
+    float ripple = sin(dist * 0.42 - uTime * 1.8 + wave * 5.2) * 0.5 + 0.5;
+    float swirl = sin(ang * 5.0 + dist * 0.12 - uTime * 0.45) * 0.5 + 0.5;
+    vec3 bloodCol = mix(uBaseColor * 0.85, uSecondaryColor * 1.06, clamp(wave * 0.55 + ripple * 0.28 + swirl * 0.17, 0.0, 1.0));
+    // Subtle dark crimson current rings & soft organic circular mist/ash motes (no UV-grid rectangles!)
+    float currentLine = (1.0 - smoothstep(0.0, 0.045, abs(fract((dist * 0.055) + wave * 0.4) - 0.5))) * 0.34;
+    vec2 ashCell = floor(p * 0.42);
+    vec2 ashLocal = fract(p * 0.42) - 0.5;
+    float ashSeed = hash21(ashCell + 11.7);
+    vec2 ashJitter = (vec2(hash21(ashCell + 3.1), hash21(ashCell + 7.9)) - 0.5) * 0.52;
+    float ashDot = step(0.92, ashSeed) * (1.0 - smoothstep(0.03, 0.105, length(ashLocal - ashJitter)));
+    float mistFoam = smoothstep(0.70, 0.92, wave * (0.65 + 0.35 * ripple)) * 0.18;
+    bloodCol = mix(bloodCol, vec3(0.024, 0.003, 0.006), currentLine);
+    bloodCol = mix(bloodCol, vec3(0.28, 0.14, 0.12), clamp(ashDot * 0.42 + mistFoam, 0.0, 0.48));
+    float island = 1.0 - smoothstep(22.5, 25.5, dist + (fbm(p * 0.14) - 0.5) * 3.2);
+    float bridgeX = 1.0 - smoothstep(4.6, 5.8, abs(p.x));
+    float bridgeZ = 1.0 - smoothstep(4.6, 5.8, abs(p.y));
+    float ringBridge = 1.0 - smoothstep(3.6, 4.8, abs(dist - 66.0));
+    float stone = clamp(max(island, max(max(bridgeX, bridgeZ), ringBridge)), 0.0, 1.0);
+    // Drop shadow along bridge edges into blood sea
+    float edgeShadow = (1.0 - stone) * (max(1.0 - smoothstep(5.4, 7.8, abs(p.x)), 1.0 - smoothstep(5.4, 7.8, abs(p.y))));
+    bloodCol = mix(bloodCol, vec3(0.012, 0.002, 0.004), edgeShadow * 0.62);
+    float curb = max(
+      1.0 - smoothstep(0.0, 0.58, abs(abs(p.x) - 4.7)),
+      1.0 - smoothstep(0.0, 0.58, abs(abs(p.y) - 4.7))
+    ) * stone;
+    float axisCoord = abs(p.x) < 5.8 ? p.y : p.x;
+    float slabSeam = (1.0 - smoothstep(0.0, 0.16, abs(fract(axisCoord / 3.4) - 0.5) * 3.4)) * stone;
+    float stoneGrain = (fbm(p * 0.55) - 0.5) * 0.022;
+    float centerSeam = (1.0 - smoothstep(0.0, 0.16, abs(abs(p.x) < 5.8 ? p.x : p.y))) * max(bridgeX, bridgeZ) * (1.0 - island);
+    vec3 causewayCol = mix(vec3(0.048, 0.036, 0.040) + stoneGrain, vec3(0.36, 0.28, 0.21), curb * 0.72 + centerSeam * 0.24);
+    causewayCol = mix(causewayCol, vec3(0.014, 0.008, 0.010), slabSeam * 0.65);
+    col = mix(bloodCol, causewayCol, stone);
+    allowGlow = (1.0 - stone) * smoothstep(0.78, 0.96, ripple * wave) * 0.24;
+  } else if (uGroundStyle < 5.5) {
+    // 5: 万魔葬渊 — Shattered Indigo Stone Continents & Violet Abyssal Fissures
+    float slabN = fbm(p * 0.058 + vec2(3.7, 8.2));
+    float crack = abs(fbm(p * 0.072 + vec2(6.5, -2.4)) - 0.49);
+    float chasm = 1.0 - smoothstep(0.008, 0.045, crack);
+    float chasmGlow = 1.0 - smoothstep(0.032, 0.11, crack);
+    float sealRing = (1.0 - smoothstep(0.0, 0.48, abs(dist - 30.0))) * step(0.1, sin(ang * 6.0))
+                   + (1.0 - smoothstep(0.0, 0.58, abs(dist - 76.0))) * step(0.0, cos(ang * 8.0));
+    col = uBaseColor * (0.85 + 0.38 * slabN) + uAccentColor * (sealRing * 0.42);
+    col = mix(col, uSecondaryColor * 0.65, chasmGlow * 0.55);
+    col = mix(col, mix(uSecondaryColor * 1.05, vec3(0.45, 0.95, 0.72), 0.24 * sin(uTime * 1.8 + p.x * 0.1) + 0.24), chasm * 0.92);
+    allowGlow = chasm * 0.85;
+  } else if (uGroundStyle < 6.5) {
+    // 6: 寒潭九霄 — Translucent Glacier-Ice Mirror Lake & Branching Fracture Veins
+    float depth = fbm(p * 0.042 + vec2(-2.1, 4.4));
+    col = mix(uAccentColor * 1.05, uBaseColor, clamp(depth * 0.95 + 0.12, 0.0, 1.0));
+    float veinA = 1.0 - smoothstep(0.0, 0.038, abs(fbm(p * 0.088 + vec2(1.4, 2.7)) - 0.50));
+    float veinB = 1.0 - smoothstep(0.0, 0.025, abs(fbm(p * 0.16 - vec2(4.2, 1.1)) - 0.51));
+    float star6 = (1.0 - smoothstep(0.0, 0.042, abs(sin(ang * 3.0)))) * (1.0 - smoothstep(22.0, 28.0, dist)) * smoothstep(2.0, 6.0, dist);
+    float ringIce = (1.0 - smoothstep(0.0, 0.42, abs(dist - 24.0))) + (1.0 - smoothstep(0.0, 0.50, abs(dist - 68.0))) * 0.7;
+    col = mix(col, uSecondaryColor, clamp(veinA * 0.62 + veinB * 0.36 + star6 * 0.52 + ringIce * 0.42, 0.0, 0.86));
+    col += paperGrain * 0.55;
+  } else if (uGroundStyle < 7.5) {
+    // 7: 瑶池莲境 — Rippling Emerald Lotus Pond & Seamless Continuous White-Jade 9-Bend Bridges
+    float waterN = fbm(p * 0.055 + vec2(uTime * 0.08, -uTime * 0.05));
+    float ripple = sin(dist * 0.32 - uTime * 1.1 + waterN * 4.0) * 0.5 + 0.5;
+    col = mix(uAccentColor * 0.98, uBaseColor * 0.94, clamp(waterN * 0.72 + ripple * 0.22, 0.0, 1.0));
+    // Crisp floating notched emerald lotus pads with radial veins & occasional blush buds
+    vec2 cell = floor(p / 10.5);
+    vec2 local = fract(p / 10.5) - 0.5;
+    float padRand = hash21(cell);
+    vec2 padCenter = (vec2(hash21(cell + 7.1), hash21(cell + 3.4)) - 0.5) * 0.38;
+    vec2 lp = local - padCenter;
+    float pd = length(lp);
+    float pa = atan(lp.y, lp.x);
+    float notch = step(0.18, abs(mod(pa + padRand * 6.28 + 3.14159, 6.28318) - 3.14159));
+    float padMask = step(0.42, padRand) * (1.0 - smoothstep(0.19, 0.225, pd)) * notch * smoothstep(22.0, 27.0, dist);
+    float padRim = step(0.42, padRand) * (1.0 - smoothstep(0.0, 0.025, abs(pd - 0.205))) * notch * smoothstep(22.0, 27.0, dist);
+    float veins = step(0.86, abs(sin(pa * 6.0))) * padMask * 0.16;
+    float bud = step(0.76, padRand) * (1.0 - smoothstep(0.02, 0.055, pd)) * smoothstep(24.0, 30.0, dist);
+    col = mix(col, vec3(0.20, 0.48, 0.40) + vec3(0.06, 0.12, 0.08) * veins, padMask * 0.85);
+    col = mix(col, vec3(0.14, 0.34, 0.28), padRim * 0.72);
+    col = mix(col, vec3(0.92, 0.70, 0.76), bud * 0.92);
+    // 100% continuous smooth triangle-wave 9-bend white-jade bridges (NO floor() breaks!)
+    float triY = abs(fract(p.y / 32.0 + 0.25) - 0.5) * 4.0 - 1.0;
+    float triX = abs(fract(p.x / 32.0 + 0.25) - 0.5) * 4.0 - 1.0;
+    float bridgeX = abs(p.x - triY * 4.8);
+    float bridgeZ = abs(p.y - triX * 4.8);
+    float distBridge = min(bridgeX, bridgeZ);
+    float bridge = 1.0 - smoothstep(2.9, 3.5, distBridge);
+    float dais = 1.0 - smoothstep(20.5, 21.8, dist);
+    float jade = max(bridge, dais);
+    float bridgeShadow = (1.0 - jade) * (1.0 - smoothstep(3.3, 4.9, distBridge));
+    col = mix(col, vec3(0.18, 0.36, 0.34), bridgeShadow * 0.48);
+    float plankSeam = (1.0 - smoothstep(0.0, 0.16, abs(fract((bridgeX < bridgeZ ? p.y : p.x) / 3.2) - 0.5) * 3.2)) * bridge * (1.0 - dais);
+    float goldTrim = max(
+      (1.0 - smoothstep(0.0, 0.42, abs(distBridge - 3.0))) * (1.0 - dais),
+      1.0 - smoothstep(0.0, 0.48, abs(dist - 21.0))
+    );
+    vec3 jadeCol = mix(uSecondaryColor, vec3(0.76, 0.74, 0.68), plankSeam * 0.35);
+    col = mix(col, jadeCol, jade * 0.90);
+    col = mix(col, vec3(0.84, 0.66, 0.32), clamp(goldTrim * 0.78, 0.0, 0.88));
+    col += paperGrain * 0.32;
+  } else if (uGroundStyle < 8.5) {
+    // 8: 流霞仙阙 — Imperial Octagonal White-Jade Palace Plaza & Gilded Marble Veins
+    vec2 tile = abs(fract(p / 6.0) - 0.5);
+    float grout = 1.0 - smoothstep(0.0, 0.032, min(0.5 - tile.x, 0.5 - tile.y));
+    float marble = fbm(p * 0.068 + vec2(5.1, -3.2));
+    float octD = max(abs(p.x) * 0.7071 + abs(p.y) * 0.7071, max(abs(p.x), abs(p.y)));
+    float goldOct = (1.0 - smoothstep(0.0, 0.58, abs(octD - 26.0)))
+                  + (1.0 - smoothstep(0.0, 0.72, abs(octD - 68.0)))
+                  + (1.0 - smoothstep(0.0, 0.82, abs(octD - 108.0)));
+    float axis = max(1.0 - smoothstep(0.0, 2.8, abs(p.x)), 1.0 - smoothstep(0.0, 2.8, abs(p.y)));
+    col = mix(uBaseColor, uSecondaryColor, clamp((marble - 0.36) * 0.48 + axis * 0.28, 0.0, 0.65));
+    col = mix(col, uAccentColor, clamp(grout * 0.22 + goldOct * 0.78, 0.0, 0.88));
+    col += paperGrain * 0.5;
+  } else if (uGroundStyle < 9.5) {
+    // 9: 星陨天阙 — Deep Cosmic Starfield Floor, Etched Golden Cross Causeways & 28-Constellation Rings
+    float neb = fbm(p * 0.032 + vec2(uTime * 0.02, -uTime * 0.015));
+    col = mix(uBaseColor * 0.94, uAccentColor * 0.96, smoothstep(0.28, 0.82, neb) * 0.78);
+    float stars = starLayer(p, 0.34, 1.3) + starLayer(p, 0.62, 9.7) * 0.75 + starLayer(p, 0.16, 4.1) * 1.1;
+    col += mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.88, 0.58), neb) * stars * 0.88;
+    // Counter-rotating golden astrolabe rings
+    float r1 = 1.0 - smoothstep(0.0, 0.45, abs(dist - 24.0));
+    float r2 = 1.0 - smoothstep(0.0, 0.55, abs(dist - 58.0));
+    float r3 = 1.0 - smoothstep(0.0, 0.68, abs(dist - 96.0));
+    float tick1 = step(0.84, cos((ang + uTime * 0.12) * 14.0)) * (1.0 - smoothstep(0.0, 2.2, abs(dist - 58.0)));
+    float tick2 = step(0.88, cos((ang - uTime * 0.08) * 28.0)) * (1.0 - smoothstep(0.0, 2.5, abs(dist - 96.0)));
+    // Four-way celestial causeways with etched star-chart stone slabs
+    float crossMask = max(1.0 - smoothstep(4.2, 5.4, abs(p.x)), 1.0 - smoothstep(4.2, 5.4, abs(p.y)));
+    float slabAxis = abs(p.x) < 5.4 ? p.y : p.x;
+    float slabLine = (1.0 - smoothstep(0.0, 0.2, abs(fract(slabAxis / 4.2) - 0.5) * 4.2)) * crossMask;
+    float crossEdge = max(1.0 - smoothstep(0.0, 0.52, abs(abs(p.x) - 4.7)), 1.0 - smoothstep(0.0, 0.52, abs(abs(p.y) - 4.7))) * crossMask;
+    float goldMask = clamp(r1 * 0.85 + r2 * 0.78 + r3 * 0.72 + tick1 * 0.65 + tick2 * 0.58 + crossEdge * 0.92 + slabLine * 0.22, 0.0, 1.0);
+    col = mix(col, vec3(0.042, 0.068, 0.145), crossMask * 0.62);
+    col = mix(col, uSecondaryColor, goldMask * 0.82);
+    allowGlow = max(stars * 0.72, goldMask * 0.48);
+  } else if (uGroundStyle < 10.5) {
+    // 10: 雷罚神庭 — Royal Violet-Slate Divine Court & Glowing Thunder Conduits
+    float octD = max(abs(p.x) * 0.7071 + abs(p.y) * 0.7071, max(abs(p.x), abs(p.y)));
+    vec2 gTile = abs(fract(p / 7.5) - 0.5);
+    float tileLine = 1.0 - smoothstep(0.0, 0.036, min(0.5 - gTile.x, 0.5 - gTile.y));
+    float sectorAng = mod(ang + 3.14159265 + 0.39269908, 0.78539816) - 0.39269908;
+    float perp = abs(sin(sectorAng)) * dist;
+    float arcWave = sin(dist * 0.55 - uTime * 7.0 + fbm(p * 0.14) * 5.0) * 0.65;
+    float conduit = (1.0 - smoothstep(0.0, 0.85, abs(perp + arcWave * 0.55))) * smoothstep(20.0, 24.0, dist) * (1.0 - smoothstep(106.0, 114.0, dist));
+    float ringGold = (1.0 - smoothstep(0.0, 0.55, abs(octD - 26.0))) + (1.0 - smoothstep(0.0, 0.68, abs(octD - 78.0)));
+    float n = fbm(p * 0.06);
+    col = uBaseColor * (0.88 + 0.35 * n);
+    col = mix(col, uAccentColor, clamp(tileLine * 0.28 + ringGold * 0.72, 0.0, 0.84));
+    col = mix(col, mix(uSecondaryColor, vec3(0.95, 0.88, 1.0), 0.38), conduit * 0.82);
+    allowGlow = conduit * 0.8;
+  } else {
+    // 11: 太初鸿蒙 — Balanced Dark-Slate / Muted-Bronze / Gold Primordial Yin-Yang Nebula Spiral
+    float spiral = sin(ang * 2.0 + log(dist + 8.0) * 3.8 - uTime * 0.18);
+    float n = fbm(p * 0.042 + vec2(cos(uTime * 0.04), sin(uTime * 0.04)));
+    float yinYang = smoothstep(-0.36, 0.36, spiral + (n - 0.5) * 0.72);
+    vec3 darkVoid = vec3(0.14, 0.14, 0.20);
+    vec3 mistGold = vec3(0.42, 0.38, 0.32);
+    col = mix(darkVoid, mistGold, yinYang * 0.82);
+    float goldBand = (1.0 - smoothstep(0.0, 0.14, abs(spiral + (n - 0.5) * 0.55))) * smoothstep(10.0, 22.0, dist);
+    float rings = (1.0 - smoothstep(0.0, 0.48, abs(dist - 24.0)))
+                + (1.0 - smoothstep(0.0, 0.58, abs(dist - 62.0)))
+                + (1.0 - smoothstep(0.0, 0.68, abs(dist - 102.0)));
+    col = mix(col, uSecondaryColor * 0.92, clamp(goldBand * 0.68 + rings * 0.72, 0.0, 0.85));
+    allowGlow = max(goldBand * 0.45, rings * 0.38);
   }
 
-  // Flagstone radial tile cracks & organic moss patches across the wide outer realm
-  float radialLine = (1.0 - smoothstep(0.0, 0.018, abs(sin(ang * 12.0)))) * smoothstep(9.0, 10.0, dist) * (1.0 - smoothstep(24.0, 26.5, dist));
-  float outerMoss = (fbm(p * 0.052 + vec2(11.3, -4.7)) - 0.34) * 0.30 * smoothstep(24.0, 48.0, dist) * (1.0 - roadMask * 0.65);
-  float inkLines = clamp(compass + yinYangLine + radialLine * 0.065 + outerRoadInk, 0.0, 0.58);
-
-  // Blend delicate Xuan paper base with weathered mineral stone accent
-  float edgeWash = smoothstep(78.0, uArenaRadius, dist);
-  vec3 col = mix(uBaseColor, uAccentColor, clamp(inkLines * 0.78 + edgeWash * 0.26 + max(0.0, outerMoss), 0.0, 0.88));
-  col += paperGrain + (vnoise(p * 0.38) - 0.5) * 0.036 * smoothstep(22.0, 38.0, dist);
-
   // Dynamic fading ink splatters left by slain monsters and sword cleaves
-  vec2 inkUv = p / (uArenaRadius * 2.15) + 0.5;
+  vec2 inkUv = p / (uArenaRadius * 2.25) + 0.5;
   vec4 splat = texture2D(uInkMap, clamp(inkUv, 0.0, 1.0));
-  col = mix(col, splat.rgb, splat.a * 0.62);
+  col = mix(col, splat.rgb, splat.a * 0.58);
 
-  // Natural FBM-eroded terrace rim dissolving smoothly into the cloud abyss
-  float rimNoise = (fbm(p * 0.08 + vec2(3.1, 7.4)) - 0.5) * 6.5;
-  float alpha = 1.0 - smoothstep(uArenaRadius - 4.5 + rimNoise, uArenaRadius + 2.4 + rimNoise, dist);
+  // Shaped outer terrace rim matching TS getArenaRadiusAtAngle() 1:1
+  float baseRim = rimLimit(ang, uRimStyle, uArenaRadius);
+  float rimNoise = (fbm(p * 0.075 + vec2(3.1, 7.4)) - 0.5) * (uRimStyle > 1.5 ? 2.2 : 5.8);
+  float alpha = 1.0 - smoothstep(baseRim - 4.5 + rimNoise, baseRim + 2.4 + rimNoise, dist);
   if (alpha < 0.02) discard;
 
-  // Slight atmospheric edge mist
-  col = mix(col, uFogColor, smoothstep(uArenaRadius - 16.0, uArenaRadius + 2.5, dist) * 0.48);
-  // Clamp luminance so ground never triggers bloom glare
-  col = min(col, vec3(0.81));
+  // Atmospheric edge mist fading seamlessly into each world's sky/cloud sea
+  col = mix(col, uFogColor, smoothstep(baseRim - 16.0, baseRim + 2.5, dist) * 0.52);
+  // Keep matte surfaces <= 0.81 to avoid bloom wash, letting glowing magma/star veins shine selectively
+  col = min(col, vec3(mix(0.81, 0.96, allowGlow)));
 
   gl_FragColor = vec4(col, alpha);
 }

@@ -2,7 +2,54 @@ export type GameMode = "menu" | "playing" | "levelup" | "encounter" | "paused" |
 
 export type PaceMode = "standard" | "condensed";
 
-export type StageId = "terrace" | "bamboo" | "sword_tomb" | "frost_abyss";
+export type WorldTier = "mortal" | "demon" | "immortal" | "divine";
+
+export type StageId =
+  | "terrace"
+  | "bamboo"
+  | "sword_tomb"
+  | "lava_hell"
+  | "blood_sea"
+  | "demon_abyss"
+  | "frost_abyss"
+  | "jade_lotus"
+  | "rosy_palace"
+  | "star_altar"
+  | "thunder_court"
+  | "primordial_chaos";
+
+export type SceneryKey =
+  | "pine"
+  | "bamboo"
+  | "swords"
+  | "frost"
+  | "lava_spire"
+  | "bone_banner"
+  | "demon_monolith"
+  | "lotus_pavilion"
+  | "jade_palace"
+  | "star_pillar"
+  | "thunder_halberd"
+  | "chaos_sword";
+
+export type LandmarkLayoutMode =
+  | "ring_roads"
+  | "winding_grove"
+  | "rift_flanks"
+  | "bridge_corridor"
+  | "nine_palace"
+  | "cross_avenue";
+
+export type WeatherStyle =
+  | "breeze"
+  | "bamboo_leaves"
+  | "rising_embers"
+  | "crimson_rain"
+  | "ghost_wisps"
+  | "snowflakes"
+  | "lotus_petals"
+  | "starlight_rain"
+  | "divine_lightning";
 
 export type RealmId = "qi" | "foundation" | "core" | "nascent" | "ascension";
 
@@ -73,24 +120,47 @@ export type BossKind =
   | "primordial_dragon"
   | "bamboo_spirit"
   | "sword_colossus"
-  | "frost_serpent";
+  | "frost_serpent"
+  | "flame_dragon"
+  | "blood_asura"
+  | "abyss_lord"
+  | "lotus_immortal"
+  | "celestial_general"
+  | "astral_dragon"
+  | "thunder_deity"
+  | "chaos_progenitor";
 
 export interface StageDefinition {
   id: StageId;
+  world: WorldTier;
   name: string;
   subtitle: string;
+  terrainTag: string;
   mechanicName: string;
   mechanicDesc: string;
+  bossKind: BossKind;
+  bossName: string;
   unlockCost: number;
   unlockRealmHint: RealmId | null;
   soulMult: number;
   accentColor: string;
-  sceneryKey: "pine" | "bamboo" | "swords" | "pine_frost";
+  sceneryKey: SceneryKey;
+  groundStyle: number;
+  rimStyle: 0 | 1 | 2 | 3;
+  layoutMode: LandmarkLayoutMode;
+  weatherStyle: WeatherStyle;
   tintGround: string;
+  tintSecondary: string;
+  tintAccent: string;
   tintFog: string;
   tintSky: string;
+  tintHorizon: string;
+  tintCloudA: string;
+  tintCloudB: string;
   tintPine: string;
   dustColor: string;
+  baseDarkness: number;
+  moveSpeedBonus: number;
   crowBias: number;
   wolfBias: number;
   golemBias: number;
@@ -101,7 +171,20 @@ export interface StageDefinition {
 
 export interface StageZone {
   id: number;
-  kind: "taiji_spring" | "bamboo_vortex" | "sword_stele" | "frost_lotus" | "encounter_shrine";
+  kind:
+    | "taiji_spring"
+    | "bamboo_vortex"
+    | "sword_stele"
+    | "frost_lotus"
+    | "lava_geyser"
+    | "blood_fountain"
+    | "abyss_obelisk"
+    | "celestial_lotus"
+    | "cloud_conduit"
+    | "star_nexus"
+    | "thunder_pillar"
+    | "chaos_eye"
+    | "encounter_shrine";
   x: number;
   z: number;
   vx: number;
@@ -529,6 +612,11 @@ export interface HudSnapshot {
   latestVerdict: VerdictRecord | null;
   compass: {
     realmId: RealmId;
+    world: WorldTier;
+    stageName: string;
+    rimStyle: 0 | 1 | 2 | 3;
+    groundStyle: number;
+    isDarkScene: boolean;
     arenaRadius: number;
     playerX: number;
     playerZ: number;
@@ -548,8 +636,12 @@ export interface DebugGameState {
   wallElapsed: number;
   targetDuration: number;
   paceMode: PaceMode;
+  world: WorldTier;
   stageId: StageId;
   stageName: string;
+  groundStyle: number;
+  rimStyle: 0 | 1 | 2 | 3;
+  unlockedStagesCount: number;
   calamityLevel: number;
   selectedRelic: RelicId | null;
   runDamageBonus: number;

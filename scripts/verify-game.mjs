@@ -29,37 +29,68 @@ async function waitForServer(url, timeoutMs = 10000) {
 }
 
 function findLocalChromium() {
-  const candidates = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
-  const pwCache = path.join(process.env.HOME || "", "Library", "Caches", "ms-playwright");
-  if (fs.existsSync(pwCache)) {
-    const entries = fs.readdirSync(pwCache).sort().reverse();
-    for (const dir of entries) {
-      if (dir.startsWith("chromium_headless_shell-")) {
-        const p = path.join(pwCache, dir, "chrome-headless-shell-mac-arm64", "chrome-headless-shell");
-        if (fs.existsSync(p)) candidates.unshift(p);
-      } else if (dir.startsWith("chromium-")) {
-        const p = path.join(
-          pwCache,
-          dir,
-          "chrome-mac-arm64",
-          "Google Chrome for Testing.app",
-          "Contents",
-          "MacOS",
-          "Google Chrome for Testing"
-        );
-        if (fs.existsSync(p)) candidates.unshift(p);
+  if (process.platform === "darwin") {
+    const candidates = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
+    const pwCache = path.join(process.env.HOME || "", "Library", "Caches", "ms-playwright");
+    if (fs.existsSync(pwCache)) {
+      const entries = fs.readdirSync(pwCache).sort().reverse();
+      for (const dir of entries) {
+        if (dir.startsWith("chromium_headless_shell-")) {
+          const p = path.join(pwCache, dir, "chrome-headless-shell-mac-arm64", "chrome-headless-shell");
+          if (fs.existsSync(p)) candidates.unshift(p);
+        } else if (dir.startsWith("chromium-")) {
+          const p = path.join(
+            pwCache,
+            dir,
+            "chrome-mac-arm64",
+            "Google Chrome for Testing.app",
+            "Contents",
+            "MacOS",
+            "Google Chrome for Testing"
+          );
+          if (fs.existsSync(p)) candidates.unshift(p);
+        }
       }
     }
+    return candidates.find((p) => fs.existsSync(p));
   }
+
+  const candidates = [];
+  try {
+    const pwExec = chromium.executablePath();
+    if (pwExec) candidates.push(pwExec);
+  } catch {
+    // ignore and fall back to system browsers
+  }
+  candidates.push(
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser"
+  );
   return candidates.find((p) => fs.existsSync(p));
 }
 
 async function launchBrowser() {
   const executablePath = findLocalChromium();
-  const candidates = [
-    ["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist"],
-    ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-  ];
+  const candidates =
+    process.platform === "darwin"
+      ? [
+          ["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist"],
+          ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+        ]
+      : [
+          [
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-dev-shm-usage",
+            "--use-gl=angle",
+            "--use-angle=swiftshader",
+            "--enable-unsafe-swiftshader",
+            "--enable-webgl",
+            "--ignore-gpu-blocklist",
+          ],
+        ];
   let lastErr = null;
   for (const args of candidates) {
     try {
@@ -107,6 +138,7 @@ async function main() {
     // ====== 1. Cave Abode v2.0: Calamity stepper + Stages + Relics + Codex Mastery ======
     const s0 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(s0.mode === "menu", `Expected menu mode, got ${s0.mode}`);
+    assert(s0.unlockedStagesCount === 12, `Expected all 12 stages unlocked upfront, got ${s0.unlockedStagesCount}`);
     await page.click('[data-calamity-step="1"]');
     await page.waitForTimeout(100);
     await page.screenshot({ path: path.join(OUT_DIR, "01-cave-abode-v2.png") });
@@ -114,7 +146,7 @@ async function main() {
     const savedCal = JSON.parse(await page.evaluate(() => localStorage.getItem("cloud_sword_chime_save_v1")));
     assert(savedCal.calamityLevel === 1, `Expected calamityLevel=1 saved, got ${savedCal.calamityLevel}`);
 
-    await page.click('[data-unlock-stage="bamboo"]');
+    await page.click('[data-select-stage="bamboo"]');
     await page.evaluate(() => window.__cloudSwordDebug.addSouls(240));
     await page.click('[data-tab="roots"]');
     await page.waitForTimeout(100);
@@ -461,16 +493,16 @@ async function main() {
     }
     assert(shot14Ok, `Failed to capture unobstructed 14-expanded-map-compass.png (last mode=${sMapShot?.mode})`);
     const compassTagText = await page.locator("[data-compass-tag]").textContent();
-    assert(compassTagText?.includes("八方古道"), `Expected 八方古道 in compass tag, got ${compassTagText}`);
+    assert(compassTagText?.includes("终南古观"), `Expected 终南古观 in compass tag, got ${compassTagText}`);
     assert(compassTagText?.includes("奇遇"), `Expected 奇遇 marker active in compass tag, got ${compassTagText}`);
 
-    // Verify radial boundary clamp at 138.2u
+    // Verify radial boundary clamp at 137.5u (ARENA_RADIUS 140 - margin 2.5)
     await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(180, 0));
     await page.evaluate(() => window.advanceTime?.(40));
     const sMapClamp = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(
-      sMapClamp.player.x <= 138.3 && sMapClamp.player.x >= 137.0,
-      `Expected player clamped near 138.2, got (${sMapClamp.player.x}, ${sMapClamp.player.z})`
+      sMapClamp.player.x <= 137.6 && sMapClamp.player.x >= 137.0,
+      `Expected player clamped near 137.5, got (${sMapClamp.player.x}, ${sMapClamp.player.z})`
     );
 
     // Jump back into dragon finale so Victory/Defeat check proceeds identically
@@ -544,10 +576,75 @@ async function main() {
     assert(vfxStats.thunder_starry?.arrayLinks > 0, `Expected arrayLinks > 0 in thunder_starry: ${JSON.stringify(vfxStats.thunder_starry)}`);
     assert(vfxStats.thunder_starry?.monsterTags > 0, `Expected thunderMark monsterTags > 0 in thunder_starry: ${JSON.stringify(vfxStats.thunder_starry)}`);
 
+    // ====== 7. Four Worlds × 12 Distinct Maps Verification & Showcase Captures ======
+    const allMaps = [
+      { id: "terrace", world: "mortal", boss: "primordial_dragon" },
+      { id: "bamboo", world: "mortal", boss: "bamboo_spirit", shot: "15-world-mortal-bamboo-grove.png", pos: [14, -10] },
+      { id: "sword_tomb", world: "mortal", boss: "sword_colossus", shot: "16-world-mortal-sword-rift.png", pos: [18, -16] },
+      { id: "lava_hell", world: "demon", boss: "flame_dragon", shot: "17-world-demon-lava-hell.png", pos: [12, -14] },
+      { id: "blood_sea", world: "demon", boss: "blood_asura", shot: "18-world-demon-blood-sea.png", pos: [0, -34] },
+      { id: "demon_abyss", world: "demon", boss: "abyss_lord" },
+      { id: "frost_abyss", world: "immortal", boss: "frost_serpent" },
+      { id: "jade_lotus", world: "immortal", boss: "lotus_immortal", shot: "19-world-immortal-jade-lotus.png", pos: [26, -18] },
+      { id: "rosy_palace", world: "immortal", boss: "celestial_general" },
+      { id: "star_altar", world: "divine", boss: "astral_dragon", shot: "20-world-divine-star-altar.png", pos: [0, -28] },
+      { id: "thunder_court", world: "divine", boss: "thunder_deity" },
+      { id: "primordial_chaos", world: "divine", boss: "chaos_progenitor", shot: "21-world-divine-primordial-chaos.png", pos: [24, -22] },
+    ];
+    const verifiedMaps = [];
+    for (const m of allMaps) {
+      await page.evaluate(({ id, pos }) => {
+        window.__cloudSwordDebug.selectStage(id);
+        window.__cloudSwordDebug.start();
+        window.__cloudSwordDebug.setPlayerHp(999);
+        if (pos) window.__cloudSwordDebug.setPlayerPos(pos[0], pos[1]);
+        window.__cloudSwordDebug.spawnHorde(36);
+      }, m);
+      await page.evaluate(() => window.advanceTime?.(1800));
+      let st = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+      assert(st.world === m.world, `Map ${m.id}: expected world ${m.world}, got ${st.world}`);
+      assert(st.zones.length >= 5, `Map ${m.id}: expected >=5 zones, got ${st.zones.length}`);
+      assert(await page.evaluate(() => window.__cloudSwordDebug.teleportToFirstZone()), `Map ${m.id}: teleportToFirstZone failed`);
+      if (m.shot) {
+        if (m.pos) await page.evaluate((p) => window.__cloudSwordDebug.setPlayerPos(p[0], p[1]), m.pos);
+        let okM = false;
+        for (let att = 0; att < 15; att++) {
+          await page.evaluate(() => window.advanceTime?.(80));
+          st = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+          if (st.mode === "levelup" || st.mode === "encounter") {
+            await page.keyboard.press("Digit1");
+            await page.evaluate(() => window.advanceTime?.(20));
+            continue;
+          }
+          await page.screenshot({ path: path.join(OUT_DIR, m.shot) });
+          const aft = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+          if (aft.mode === "playing") { okM = true; break; }
+          await page.keyboard.press("Digit1");
+          await page.evaluate(() => window.advanceTime?.(20));
+        }
+        assert(okM, `Failed to capture ${m.shot}`);
+      }
+      await page.evaluate(() => window.__cloudSwordDebug.jumpStage("dragon"));
+      await page.evaluate(() => window.advanceTime?.(120));
+      st = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+      assert(st.tribulation.bossKind === m.boss, `Map ${m.id}: expected boss ${m.boss}, got ${st.tribulation.bossKind}`);
+      verifiedMaps.push({ id: m.id, world: st.world, groundStyle: st.groundStyle, rimStyle: st.rimStyle, boss: st.tribulation.bossKind });
+    }
+
+    // Return to Cave Abode menu and capture the new 4-world selector with live Divine Star Altar 3D preview
+    await page.goto(URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(350);
+    await page.click('[data-world-tab="divine"]');
+    await page.evaluate(() => window.advanceTime?.(1600));
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: path.join(OUT_DIR, "22-menu-four-worlds-selector.png") });
+
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "2.0",
+      version: "3.0-four-worlds",
+      unlockedStagesCount: s0.unlockedStagesCount,
+      verifiedMaps,
       hitStreaksOnCleave: sHit.hitStreaksActive,
       archerFired: sawProjectile,
       wolfTelegraphed: sawTelegraph,

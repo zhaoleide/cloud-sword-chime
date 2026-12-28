@@ -81,6 +81,14 @@ async function bootstrap(): Promise<void> {
     bambooTex,
     swordsTex,
     frostTex,
+    lavaSpireTex,
+    boneBannerTex,
+    demonMonolithTex,
+    lotusPavilionTex,
+    jadePalaceTex,
+    starPillarTex,
+    thunderHalberdTex,
+    chaosSwordTex,
   ] = await Promise.all([
     loadInkTexture(loader, "./assets/immortal.png"),
     loadInkTexture(loader, "./assets/monster-crow.png"),
@@ -102,6 +110,14 @@ async function bootstrap(): Promise<void> {
     loadInkTexture(loader, "./assets/scenery-bamboo.png"),
     loadInkTexture(loader, "./assets/scenery-swords.png"),
     loadInkTexture(loader, "./assets/scenery-frost.png"),
+    loadInkTexture(loader, "./assets/scenery-lava-spire.png"),
+    loadInkTexture(loader, "./assets/scenery-bone-banner.png"),
+    loadInkTexture(loader, "./assets/scenery-demon-monolith.png"),
+    loadInkTexture(loader, "./assets/scenery-lotus-pavilion.png"),
+    loadInkTexture(loader, "./assets/scenery-jade-palace.png"),
+    loadInkTexture(loader, "./assets/scenery-star-pillar.png"),
+    loadInkTexture(loader, "./assets/scenery-thunder-halberd.png"),
+    loadInkTexture(loader, "./assets/scenery-chaos-sword.png"),
   ]);
 
   let engineRef: GameEngine | null = null;
@@ -167,6 +183,14 @@ async function bootstrap(): Promise<void> {
       bamboo: bambooTex,
       swords: swordsTex,
       frost: frostTex,
+      lava_spire: lavaSpireTex,
+      bone_banner: boneBannerTex,
+      demon_monolith: demonMonolithTex,
+      lotus_pavilion: lotusPavilionTex,
+      jade_palace: jadePalaceTex,
+      star_pillar: starPillarTex,
+      thunder_halberd: thunderHalberdTex,
+      chaos_sword: chaosSwordTex,
     },
     { onHudUpdate: handleHudUpdate }
   );

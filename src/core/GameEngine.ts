@@ -18,7 +18,7 @@ import {
   getTargetDuration,
   xpNeededForLevel,
 } from "../data/realmsData";
-import { getStageDef } from "../data/stagesData";
+import { clampPointToStage, getArenaRadiusAtAngle, getStageDef } from "../data/stagesData";
 import { generateVerdictPoem } from "../data/verdictPoems";
 import { EntityRenderer } from "../render/EntityRenderer";
 import type { EntityTexturePack } from "../render/EntityRenderer";
@@ -52,6 +52,14 @@ export interface EngineTexturePack extends EntityTexturePack {
   bamboo: THREE.Texture;
   swords: THREE.Texture;
   frost: THREE.Texture;
+  lava_spire: THREE.Texture;
+  bone_banner: THREE.Texture;
+  demon_monolith: THREE.Texture;
+  lotus_pavilion: THREE.Texture;
+  jade_palace: THREE.Texture;
+  star_pillar: THREE.Texture;
+  thunder_halberd: THREE.Texture;
+  chaos_sword: THREE.Texture;
 }
 
 export class GameEngine {
@@ -115,6 +123,14 @@ export class GameEngine {
       bamboo: textures.bamboo,
       swords: textures.swords,
       frost: textures.frost,
+      lava_spire: textures.lava_spire,
+      bone_banner: textures.bone_banner,
+      demon_monolith: textures.demon_monolith,
+      lotus_pavilion: textures.lotus_pavilion,
+      jade_palace: textures.jade_palace,
+      star_pillar: textures.star_pillar,
+      thunder_halberd: textures.thunder_halberd,
+      chaos_sword: textures.chaos_sword,
     });
     this.entities = new EntityRenderer(this.sceneMgr.scene, textures);
     this.vfx = new VfxRenderer(this.sceneMgr.scene);
@@ -133,8 +149,12 @@ export class GameEngine {
     };
 
     const root = this.save.snapshot.selectedRoot;
-    this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
-    this.synth.setStageMode(this.save.snapshot.selectedStage);
+    const initStage = getStageDef(this.save.snapshot.selectedStage);
+    this.env.setStage(initStage);
+    this.player.stageRimStyle = initStage.rimStyle;
+    this.player.stageSpeedBonus = initStage.moveSpeedBonus;
+    this.horde.stageRimStyle = initStage.rimStyle;
+    this.synth.setStageMode(initStage.id);
     this.player.reset(root, Math.max(1, this.save.snapshot.rootLevels[root]));
     this.arts.codexMasteryCount = this.save.snapshot.unlockedFusions.length;
     this.arts.reset(this.save.snapshot.selectedMainArt);
@@ -276,6 +296,9 @@ export class GameEngine {
     this.env.setStage(stageDef);
     this.synth.setStageMode(stageDef.id);
     this.player.reset(root, rootLv);
+    this.player.stageRimStyle = stageDef.rimStyle;
+    this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
+    this.horde.stageRimStyle = stageDef.rimStyle;
     this.horde.reset();
 
     this.arts.codexMasteryCount = snap.unlockedFusions.length;
@@ -355,7 +378,11 @@ export class GameEngine {
 
   selectStage(stage: StageId): void {
     if (this.save.selectStage(stage)) {
-      this.env.setStage(getStageDef(stage));
+      const def = getStageDef(stage);
+      this.env.setStage(def);
+      this.player.stageRimStyle = def.rimStyle;
+      this.player.stageSpeedBonus = def.moveSpeedBonus;
+      this.horde.stageRimStyle = def.rimStyle;
       this.synth.setStageMode(stage);
       this.pushHud();
     }
@@ -367,6 +394,9 @@ export class GameEngine {
     if (ok) {
       this.synth.playPickup();
       this.env.setStage(def);
+      this.player.stageRimStyle = def.rimStyle;
+      this.player.stageSpeedBonus = def.moveSpeedBonus;
+      this.horde.stageRimStyle = def.rimStyle;
       this.synth.setStageMode(stage);
     }
     this.pushHud();
@@ -482,6 +512,9 @@ export class GameEngine {
       if (this.save.snapshot.selectedRelic === "jade_cleave") {
         this.player.swordIntent = Math.min(1, this.player.swordIntent + 0.25);
       }
+    }
+    if (this.player.inBloodFountain) {
+      this.player.heal(1.5);
     }
     if (payload.kind === "banner_monk") {
       this.player.swordIntent = Math.min(1, this.player.swordIntent + 0.15);
@@ -646,6 +679,43 @@ export class GameEngine {
           95 * this.arts.getGlobalDamageMult(this.player.root, this.player.rootLevel)
         );
       },
+      onZoneBlast: (
+        kind: "lava" | "abyss" | "lotus" | "cloud" | "star" | "thunder" | "chaos",
+        x: number,
+        z: number
+      ) => {
+        const dmgMult = this.arts.getGlobalDamageMult(this.player.root, this.player.rootLevel);
+        const buf: number[] = [];
+        if (kind === "lava" || kind === "abyss" || kind === "lotus" || kind === "thunder" || kind === "chaos") {
+          const rad = kind === "abyss" ? 10 : kind === "chaos" ? 11 : kind === "lotus" ? 7.5 : kind === "thunder" ? 6.5 : 5.4;
+          const dmg = (kind === "abyss" ? 340 : kind === "lava" ? 320 : kind === "thunder" ? 260 : kind === "chaos" ? 360 : 185) * dmgMult;
+          const school: SchoolId = kind === "lava" ? "fire" : kind === "abyss" || kind === "thunder" ? "thunder" : kind === "chaos" ? "array" : "sword";
+          this.horde.grid.queryRadius(x, z, rad, buf);
+          for (const idx of buf) {
+            this.horde.damageMonster(idx, dmg, school, 0, 0, this.handleKill);
+          }
+          this.sceneMgr.triggerShockwave(x, z, kind === "chaos" ? 0.036 : 0.024);
+          if (kind === "abyss" || kind === "thunder") {
+            this.arts.lightningBolts.push({ x1: x, y1: 24, z1: z, x2: x, y2: 0.2, z2: z, color: "#D6AEFF", life: 0.48, maxLife: 0.48, width: 0.65 });
+          } else if (kind === "lava") {
+            this.env.paintSplatter(x, z, 3.8, "rgba(218,76,26,0.45)");
+          } else if (kind === "lotus") {
+            this.synth.playPickup();
+          }
+        } else if (kind === "cloud") {
+          this.arts.spawnSteleBarrage(x, z, 88 * dmgMult);
+          this.synth.playUnsheathe(false);
+        } else if (kind === "star") {
+          const near = this.horde.grid.queryRadius(x, z, 18, buf);
+          const targetIdx = near[0];
+          const tx = targetIdx !== undefined ? this.horde.monsters[targetIdx].x : x + 4;
+          const tz = targetIdx !== undefined ? this.horde.monsters[targetIdx].z : z;
+          if (targetIdx !== undefined) {
+            this.horde.damageMonster(targetIdx, 280 * dmgMult, "thunder", 0, 0, this.handleKill);
+          }
+          this.arts.lightningBolts.push({ x1: tx, y1: 26, z1: tz, x2: tx, y2: 0.2, z2: tz, color: "#F7DC88", life: 0.42, maxLife: 0.42, width: 0.56 });
+        }
+      },
       onNotice: (text: string, duration: number) => {
         this.showNotice(text, duration);
       },
@@ -714,15 +784,7 @@ export class GameEngine {
       this.ascended
     );
 
-    const darkStormMix = this.ascended
-      ? 0
-      : realmInfo.realm.id === "core"
-        ? 0.88
-        : realmInfo.realm.id === "nascent"
-          ? 0.94
-          : realmInfo.realm.id === "foundation"
-            ? 0.22
-            : 0;
+    const darkStormMix = this.env.darkMix;
     const bossActive =
       this.director.tribulation.active && isFinalAscensionBoss(this.director.tribulation.bossKind);
 
@@ -856,6 +918,8 @@ export class GameEngine {
 
     const combatCb = this.buildCombatCb();
     const directorCb = this.buildDirectorCb();
+    this.arts.auraDmgMult =
+      (this.player.lavaBuffTimer > 0 ? 1.25 : 1.0) * (this.player.chaosLawBonus ? 1.25 : 1.0);
 
     if (dashedThisTick) {
       this.arts.onDashTrail(this.player.x, this.player.z, this.player, this.horde, combatCb);
@@ -912,7 +976,7 @@ export class GameEngine {
           this.player.heal(heal);
           this.showNotice("吞服灵丹 · 道心微愈", 1.5);
         } else {
-          this.xp += val * this.arts.getXpMultiplier();
+          this.xp += val * this.arts.getXpMultiplier() * (this.player.chaosLawBonus ? 1.2 : 1.0);
           if (Math.random() < 0.25) this.synth.playPickup();
         }
       },
@@ -1058,6 +1122,11 @@ export class GameEngine {
       latestVerdict: this.latestVerdict,
       compass: {
         realmId: realmInfo.realm.id,
+        world: stageDef.world,
+        stageName: stageDef.name,
+        rimStyle: stageDef.rimStyle,
+        groundStyle: stageDef.groundStyle,
+        isDarkScene: this.env.isDarkScene,
         arenaRadius: ARENA_RADIUS,
         playerX: this.player.x,
         playerZ: this.player.z,
@@ -1124,8 +1193,12 @@ export class GameEngine {
       wallElapsed: Number(this.wallElapsed.toFixed(2)),
       targetDuration: getTargetDuration(this.save.snapshot.paceMode),
       paceMode: this.save.snapshot.paceMode,
+      world: stageDef.world,
       stageId: stageDef.id,
       stageName: stageDef.name,
+      groundStyle: stageDef.groundStyle,
+      rimStyle: stageDef.rimStyle,
+      unlockedStagesCount: this.save.snapshot.unlockedStages.length,
       calamityLevel: this.mode === "menu" ? this.save.snapshot.calamityLevel : this.director.calamityLevel,
       selectedRelic: this.save.snapshot.selectedRelic,
       runDamageBonus: Number(this.arts.runDamageBonus.toFixed(3)),
@@ -1207,8 +1280,9 @@ export class GameEngine {
     for (let attempt = 0; attempt < count * 2 && spawned < count; attempt++) {
       const a = Math.random() * Math.PI * 2;
       const dist = 10 + Math.random() * 26;
-      const sx = Math.max(-ARENA_RADIUS + 2, Math.min(ARENA_RADIUS - 2, this.player.x + Math.cos(a) * dist));
-      const sz = Math.max(-ARENA_RADIUS + 2, Math.min(ARENA_RADIUS - 2, this.player.z + Math.sin(a) * dist));
+      const lim = getArenaRadiusAtAngle(a, this.player.stageRimStyle, ARENA_RADIUS) - 4;
+      const sx = Math.max(-lim, Math.min(lim, this.player.x + Math.cos(a) * dist));
+      const sz = Math.max(-lim, Math.min(lim, this.player.z + Math.sin(a) * dist));
       if (hasFinalBoss && Math.hypot(sx - this.director.tribulation.bossX, sz - this.director.tribulation.bossZ) < 9.5) {
         continue;
       }
@@ -1310,14 +1384,9 @@ export class GameEngine {
   }
 
   debugSetPlayerPos(x: number, z: number): void {
-    const maxR = ARENA_RADIUS - 1.8;
-    const d = Math.hypot(x, z);
-    if (d > maxR && d > 0) {
-      x = (x / d) * maxR;
-      z = (z / d) * maxR;
-    }
-    this.player.x = x;
-    this.player.z = z;
+    const p = clampPointToStage(x, z, this.player.stageRimStyle, 2.5);
+    this.player.x = p.x;
+    this.player.z = p.z;
     this.pushHud();
   }
 

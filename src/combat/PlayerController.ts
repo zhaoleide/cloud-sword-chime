@@ -1,4 +1,4 @@
-import { ARENA_RADIUS } from "../data/realmsData";
+import { clampPointToStage } from "../data/stagesData";
 import type { PlayerActionState, RootId } from "../types";
 
 export interface InputSnapshot {
@@ -44,6 +44,13 @@ export class PlayerController {
   dashDirZ = -1;
   windBuffTimer = 0;
   inTaijiSpring = false;
+  inBloodFountain = false;
+  lavaBuffTimer = 0;
+  inStarNexus = false;
+  chaosLawBonus = false;
+  stageRimStyle: 0 | 1 | 2 | 3 = 0;
+  stageSpeedBonus = 0;
+  onCrossCauseway = false;
 
   cleaveFlashTimer = 0;
 
@@ -77,6 +84,11 @@ export class PlayerController {
     this.dashCooldown = 0;
     this.windBuffTimer = 0;
     this.inTaijiSpring = false;
+    this.inBloodFountain = false;
+    this.lavaBuffTimer = 0;
+    this.inStarNexus = false;
+    this.chaosLawBonus = false;
+    this.onCrossCauseway = false;
     this.cleaveFlashTimer = 0;
   }
 
@@ -92,7 +104,8 @@ export class PlayerController {
     const rootBonus = this.root === "purple_body" ? this.rootLevel * 0.03 : 0;
     const windPassive = windStepLevel > 0 ? 0.1 + (windStepLevel - 1) * 0.05 : 0;
     const vortexBuff = this.windBuffTimer > 0 ? 0.28 : 0;
-    return 1 + rootBonus + windPassive + vortexBuff;
+    const causeway = this.onCrossCauseway ? 0.1 : 0;
+    return 1 + rootBonus + windPassive + vortexBuff + this.stageSpeedBonus + causeway;
   }
 
   getIntentChargeRate(swordHeartLevel: number, mainLevelBonus = 0): number {
@@ -105,12 +118,13 @@ export class PlayerController {
   }
 
   getMeditationRadius(qiankunLevel: number, hasStarryFusion: boolean): number {
-    if (hasStarryFusion) return 14.0;
+    const nexusMult = this.inStarNexus ? 1.35 : 1.0;
+    if (hasStarryFusion) return 14.0 * nexusMult;
     const base = 6.2;
     const rootMult = this.root === "mountain_still" ? 1 + this.rootLevel * 0.08 : 1;
     const passiveMult =
       qiankunLevel > 0 ? 1 + 0.16 + (qiankunLevel - 1) * 0.12 : 1;
-    return base * rootMult * passiveMult;
+    return base * rootMult * passiveMult * nexusMult;
   }
 
   getMagnetRadius(qiankunLevel: number, hasStarryFusion: boolean): number {
@@ -166,6 +180,7 @@ export class PlayerController {
     this.hitFlash = Math.max(0, this.hitFlash - dt * 3.4);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.windBuffTimer = Math.max(0, this.windBuffTimer - dt);
+    this.lavaBuffTimer = Math.max(0, this.lavaBuffTimer - dt);
     this.cleaveFlashTimer = Math.max(0, this.cleaveFlashTimer - dt);
 
     let mx = input.moveX;
@@ -269,14 +284,10 @@ export class PlayerController {
       }
     }
 
-    // Keep player inside the floating Daoist terrace
-    const maxR = ARENA_RADIUS - 1.8;
-    const dist = Math.hypot(this.x, this.z);
-    if (dist > maxR) {
-      const s = maxR / dist;
-      this.x *= s;
-      this.z *= s;
-    }
+    // Keep player inside the current world's exact shaped terrace boundary
+    const clamped = clampPointToStage(this.x, this.z, this.stageRimStyle, 2.5);
+    this.x = clamped.x;
+    this.z = clamped.z;
 
     return { cleave, justFilledIntent, dashedThisTick };
   }

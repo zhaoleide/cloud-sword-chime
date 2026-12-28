@@ -46,7 +46,7 @@ export class VerdictScrollModal {
           <div>时长<span class="verdict-stat-val">${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}</span></div>
         </div>
         <div style="font-size:14px;color:#7c5c0d;letter-spacing:0.1em">
-          此行凝得剑魄 <strong>+${v.soulsEarned}</strong>（${v.stageName ?? "问道仙台"}${v.calamityLevel ? ` · 第${v.calamityLevel}劫` : ""} · ${v.mainArtName ?? "太白飞剑"} · ${v.rootName}）
+          此行凝得剑魄 <strong>+${v.soulsEarned}</strong>（${v.stageName ?? "终南古观"}${v.calamityLevel ? ` · 第${v.calamityLevel}劫` : ""} · ${v.mainArtName ?? "太白飞剑"} · ${v.rootName}）
         </div>
         <div style="display:flex;gap:14px;justify-content:center;margin-top:6px">
           <button class="primary-ink-btn" data-retry>再入轮回</button>

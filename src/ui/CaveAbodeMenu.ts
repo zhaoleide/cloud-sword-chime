@@ -9,14 +9,15 @@ import {
   SCHOOL_META,
   SUB_ART_IDS,
 } from "../data/artsData";
-import { STAGES_DATA, getStageDef } from "../data/stagesData";
-import type { ArtId, PaceMode, RelicId, RootId, SaveData, StageId } from "../types";
+import { STAGES_DATA, WORLD_TIERS, getStageDef } from "../data/stagesData";
+import type { ArtId, PaceMode, RelicId, RootId, SaveData, StageId, WorldTier } from "../types";
 
 type CaveTab = "stages" | "roots" | "codex" | "records";
 
 export class CaveAbodeMenu {
   readonly root: HTMLDivElement;
   private tab: CaveTab = "stages";
+  private worldTab: WorldTier | null = null;
   private onStart: () => void;
   private onSelectStage: (id: StageId) => void;
   private onUnlockStage: (id: StageId) => void;
@@ -59,8 +60,11 @@ export class CaveAbodeMenu {
     if (!visible) return;
     this.latestSave = save;
 
+    const activeStage = getStageDef(save.selectedStage);
+    const activeWorld: WorldTier = this.worldTab ?? activeStage.world;
     const key = [
       this.tab,
+      activeWorld,
       save.swordSouls,
       save.selectedStage,
       save.unlockedStages.join(","),
@@ -78,7 +82,6 @@ export class CaveAbodeMenu {
     if (key === this.lastRenderKey) return;
     this.lastRenderKey = key;
 
-    const activeStage = getStageDef(save.selectedStage);
     const activeWeapon = ARTS_DATA[save.selectedMainArt];
     const activeRoot = ROOTS_DATA.find((r) => r.id === save.selectedRoot) ?? ROOTS_DATA[0];
     const activeRelic = save.selectedRelic ? RELICS_DATA.find((r) => r.id === save.selectedRelic) : null;
@@ -86,31 +89,35 @@ export class CaveAbodeMenu {
     const masteryXpPct = save.unlockedFusions.length * 3;
     const soulMultTotal = (1 + save.calamityLevel * 0.18).toFixed(2).replace(/\.00$/, ".0");
 
-    const stagesHtml = STAGES_DATA.map((st) => {
+    const worldTabsHtml = WORLD_TIERS.map((wt) => {
+      const count = STAGES_DATA.filter((s) => s.world === wt.id).length;
+      return `<button class="world-tab-btn${activeWorld === wt.id ? " active" : ""}" data-world-tab="${wt.id}" style="--wtcol:${wt.badgeColor}">
+        <span class="wt-dot" style="background:${wt.badgeColor}"></span>${wt.name} <em>${count}</em>
+      </button>`;
+    }).join("");
+    const activeWorldMeta = WORLD_TIERS.find((w) => w.id === activeWorld) ?? WORLD_TIERS[0];
+
+    const stagesHtml = STAGES_DATA.filter((st) => st.world === activeWorld).map((st) => {
       const unlocked = save.unlockedStages.includes(st.id);
       const selected = save.selectedStage === st.id;
       const canBuy = !unlocked && save.swordSouls >= st.unlockCost;
-      const hintText =
-        st.unlockRealmHint === "foundation"
-          ? "筑基"
-          : st.unlockRealmHint === "core"
-            ? "结丹"
-            : st.unlockRealmHint === "nascent"
-              ? "元婴"
-              : "";
       return `
-        <div class="stage-card${selected ? " selected" : ""}${unlocked ? "" : " locked"}" data-select-stage="${st.id}">
+        <div class="stage-card${selected ? " selected" : ""}${unlocked ? "" : " locked"}" data-select-stage="${st.id}" style="--scol:${st.accentColor}">
           <div class="root-head">
             <span class="root-name" style="color:${st.accentColor}">${st.name}</span>
             <span class="stage-mult">剑魄 ×${st.soulMult.toFixed(2).replace(/\.00$/, ".0")}</span>
           </div>
-          <div class="stage-sub">${st.subtitle}</div>
+          <div class="stage-tags">
+            <span class="stage-terrain-chip" style="border-color:${st.accentColor};color:${st.accentColor}">${st.terrainTag}</span>
+            <span class="stage-sub">${st.subtitle}</span>
+          </div>
           <div class="root-desc"><b>${st.mechanicName}</b>：${st.mechanicDesc}</div>
           <div class="stage-foot">
+            <span class="stage-boss-tag">镇守：${st.bossName}</span>
             ${
               unlocked
-                ? `<span class="stage-tag">${selected ? "已择此境" : "点击入此境"}</span>`
-                : `<button class="mini-btn" data-unlock-stage="${st.id}" ${canBuy ? "" : "disabled"}>启封 · ${st.unlockCost} 剑魄（或${hintText}）</button>`
+                ? `<span class="stage-tag">${selected ? "已择此境" : "点选预览"}</span>`
+                : `<button class="mini-btn" data-unlock-stage="${st.id}" ${canBuy ? "" : "disabled"}>启封 · ${st.unlockCost} 魄</button>`
             }
           </div>
         </div>
@@ -197,7 +204,7 @@ export class CaveAbodeMenu {
               (rec) => `
           <div class="record-item">
             <div class="codex-title" style="color:${rec.outcome === "victory" ? "#2b7a78" : "#6c4844"}">
-              ${rec.outcome === "victory" ? "飞升" : "归山"} · ${rec.stageName ?? "问道仙台"}${rec.calamityLevel ? ` · 第${rec.calamityLevel}劫` : ""} · ${rec.realmName} · 斩妖 ${rec.kills}（+${rec.soulsEarned} 剑魄）
+              ${rec.outcome === "victory" ? "飞升" : "归山"} · ${rec.stageName ?? "终南古观"}${rec.calamityLevel ? ` · 第${rec.calamityLevel}劫` : ""} · ${rec.realmName} · 斩妖 ${rec.kills}（+${rec.soulsEarned} 剑魄）
             </div>
             <div class="codex-desc">${rec.poem.join("")}</div>
           </div>
@@ -207,11 +214,11 @@ export class CaveAbodeMenu {
 
     const bodyHtml =
       this.tab === "stages"
-        ? `<div class="stages-grid">${stagesHtml}</div>`
+        ? `<div class="world-tabs">${worldTabsHtml}</div><div class="world-subtitle-line">${activeWorldMeta.subtitle} · 点选任意秘境实时切换背景实景</div><div class="stages-grid world-3">${stagesHtml}</div>`
         : this.tab === "roots"
           ? `<div class="weapon-row-label">本命主修（开局四选一）</div><div class="weapon-row">${weaponsHtml}</div><div class="weapon-desc-line">${activeWeapon.summary}</div><div class="weapon-row-label">古宝佩玉（可佩 1 枚，点选炼制/佩戴）</div><div class="relics-grid">${relicsHtml}</div><div class="weapon-row-label" style="margin-top:8px">灵根淬炼</div><div class="roots-grid">${rootsHtml}</div>`
           : this.tab === "codex"
-            ? `<div class="mastery-banner">剑谱悟道：已证 ${save.unlockedFusions.length}/${FUSION_RECIPES.length} 门合道 · 永久全伤 <b>+${masteryDmgPct}%</b> · 灵气经验 <b>+${masteryXpPct}%</b></div><div class="codex-list">${fusionsHtml}</div><div class="weapon-row-label" style="margin-top:12px">全部神通（4 主修 + 12 辅修 + 6 心法）</div><div class="codex-chips">${miniArtsHtml}</div><div class="weapon-row-label" style="margin-top:12px">百妖图录（${MONSTER_CODEX.length} 种妖魔 + 6 尊渡劫妖王）</div><div class="codex-chips">${monsterChipsHtml}</div>`
+            ? `<div class="mastery-banner">剑谱悟道：已证 ${save.unlockedFusions.length}/${FUSION_RECIPES.length} 门合道 · 永久全伤 <b>+${masteryDmgPct}%</b> · 灵气经验 <b>+${masteryXpPct}%</b></div><div class="codex-list">${fusionsHtml}</div><div class="weapon-row-label" style="margin-top:12px">全部神通（4 主修 + 12 辅修 + 6 心法）</div><div class="codex-chips">${miniArtsHtml}</div><div class="weapon-row-label" style="margin-top:12px">百妖图录（${MONSTER_CODEX.length} 种妖魔 + 14 尊渡劫妖王）</div><div class="codex-chips">${monsterChipsHtml}</div>`
             : `<div class="records-list">${recordsHtml}</div>`;
 
     this.root.innerHTML = `
@@ -278,6 +285,19 @@ export class CaveAbodeMenu {
     this.root.querySelectorAll("[data-tab]").forEach((el) => {
       el.addEventListener("click", () => {
         this.tab = (el as HTMLElement).dataset.tab as CaveTab;
+        if (this.latestSave) {
+          this.lastRenderKey = "";
+          this.render(true, this.latestSave);
+        }
+      });
+    });
+    this.root.querySelectorAll("[data-world-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.worldTab = (el as HTMLElement).dataset.worldTab as WorldTier;
+        const firstInWorld = STAGES_DATA.find((s) => s.world === this.worldTab);
+        if (firstInWorld && this.latestSave?.unlockedStages.includes(firstInWorld.id)) {
+          this.onSelectStage(firstInWorld.id);
+        }
         if (this.latestSave) {
           this.lastRenderKey = "";
           this.render(true, this.latestSave);
