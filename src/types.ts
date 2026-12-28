@@ -1,0 +1,608 @@
+export type GameMode = "menu" | "playing" | "levelup" | "encounter" | "paused" | "victory" | "defeat";
+
+export type PaceMode = "standard" | "condensed";
+
+export type StageId = "terrace" | "bamboo" | "sword_tomb" | "frost_abyss";
+
+export type RealmId = "qi" | "foundation" | "core" | "nascent" | "ascension";
+
+export type SchoolId = "sword" | "array" | "thunder" | "fire";
+
+export type ArtSlotType = "main" | "sub" | "passive";
+
+export type ArtId =
+  // 4 main weapons
+  | "taibai_sword"
+  | "qiankun_disc"
+  | "purple_seal"
+  | "fire_furnace"
+  // 12 sub arts (3 per school)
+  | "shadow_split"
+  | "sword_rain"
+  | "willow_wind"
+  | "bagua_seal"
+  | "twin_orbit"
+  | "qimen_bind"
+  | "purple_palm_thunder"
+  | "heaven_needle"
+  | "thunder_pond"
+  | "cinnabar_talisman"
+  | "samadhi_ring"
+  | "meteor_ember"
+  // 6 passives
+  | "sword_heart"
+  | "qiankun_mind"
+  | "thunder_scripture"
+  | "green_gourd"
+  | "breath_harmony"
+  | "wind_step";
+
+export type FusionId =
+  | "cyan_lotus_song"
+  | "ten_thousand_swords"
+  | "starry_array"
+  | "divine_thunder_edict"
+  | "thunder_prison"
+  | "karma_lotus_fire";
+
+export type RootId = "sword_mind" | "mountain_still" | "purple_body" | "green_dao";
+
+export type RelicId = "jade_cleave" | "jade_stillness" | "jade_thunder" | "jade_fortune";
+
+export type PlayerActionState = "idle" | "moving" | "meditating" | "dashing" | "cleaving";
+
+export type MonsterKind =
+  | "crow"
+  | "ink_archer"
+  | "wolf"
+  | "lunge_wolf"
+  | "golem"
+  | "ember_imp"
+  | "sword_wraith"
+  | "bamboo_mantis"
+  | "frost_toad"
+  | "shield_guard"
+  | "banner_monk"
+  | "elite_warden"
+  | "shadow_clone";
+
+export type BossKind =
+  | "none"
+  | "heart_sword"
+  | "inner_demon"
+  | "primordial_dragon"
+  | "bamboo_spirit"
+  | "sword_colossus"
+  | "frost_serpent";
+
+export interface StageDefinition {
+  id: StageId;
+  name: string;
+  subtitle: string;
+  mechanicName: string;
+  mechanicDesc: string;
+  unlockCost: number;
+  unlockRealmHint: RealmId | null;
+  soulMult: number;
+  accentColor: string;
+  sceneryKey: "pine" | "bamboo" | "swords" | "pine_frost";
+  tintGround: string;
+  tintFog: string;
+  tintSky: string;
+  tintPine: string;
+  dustColor: string;
+  crowBias: number;
+  wolfBias: number;
+  golemBias: number;
+  enemySpeedMult: number;
+  heavyHpMult: number;
+  extraRainBias: number;
+}
+
+export interface StageZone {
+  id: number;
+  kind: "taiji_spring" | "bamboo_vortex" | "sword_stele" | "frost_lotus" | "encounter_shrine";
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  radius: number;
+  charge: number; // 0..1 resonance / meditation trigger progress
+  cooldown: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export interface ArtDefinition {
+  id: ArtId;
+  name: string;
+  school: SchoolId;
+  slot: ArtSlotType;
+  maxLevel: number;
+  color: string;
+  summary: string;
+  levelNotes: string[];
+}
+
+export interface FusionRecipe {
+  id: FusionId;
+  name: string;
+  school: SchoolId;
+  color: string;
+  requiredMainOrSub: ArtId | ArtId[];
+  requiredPartner: ArtId;
+  description: string;
+}
+
+export interface RootDefinition {
+  id: RootId;
+  name: string;
+  tag: string;
+  color: string;
+  baseDesc: string;
+  perLevelDesc: string;
+  maxLevel: number;
+  costs: number[];
+}
+
+export interface RelicDefinition {
+  id: RelicId;
+  name: string;
+  tag: string;
+  color: string;
+  cost: number;
+  summary: string;
+}
+
+export interface EncounterChoice {
+  id: "blood_temper" | "stele_rubbing" | "pill_furnace";
+  title: string;
+  tag: string;
+  description: string;
+  hint: string;
+  color: string;
+}
+
+export interface RealmDefinition {
+  id: RealmId;
+  name: string;
+  subNames: string[];
+  standardStart: number;
+  standardEnd: number;
+  skyTop: string;
+  skyHorizon: string;
+  groundTint: string;
+  groundAccent: string;
+  cloudColorA: string;
+  cloudColorB: string;
+  fogColor: string;
+  fogDensity: number;
+  weather: "breeze" | "rain" | "night_rain" | "astral" | "golden";
+  ambientIntensity: number;
+  dirIntensity: number;
+}
+
+export interface UpgradeChoice {
+  kind: "art" | "fusion";
+  id: ArtId | FusionId;
+  school: SchoolId;
+  slotLabel: string;
+  title: string;
+  levelAfter: number;
+  isNew: boolean;
+  description: string;
+  fusionHint?: string;
+  fusionPartnerReady?: boolean;
+}
+
+export interface TribulationState {
+  active: boolean;
+  id: "none" | "foundation_tide" | "core_thunder" | "nascent_demon" | "dragon_ascension";
+  title: string;
+  subtitle: string;
+  bannerTimer: number;
+  progress: number;
+  bossKind: BossKind;
+  bossName: string;
+  bossHp: number;
+  bossMaxHp: number;
+  bossX: number;
+  bossZ: number;
+  bossPhase: number;
+  bossHitFlash: number;
+  bossRecoilX: number;
+  bossAttackTimer: number;
+  waveCount: number;
+  maxWaves: number;
+}
+
+export interface VerdictRecord {
+  id: string;
+  timestamp: number;
+  outcome: "victory" | "defeat";
+  paceMode: PaceMode;
+  stageId: StageId;
+  stageName: string;
+  mainArtId: ArtId;
+  mainArtName: string;
+  realmName: string;
+  elapsed: number;
+  kills: number;
+  rootName: string;
+  primarySchool: SchoolId;
+  fusions: FusionId[];
+  soulsEarned: number;
+  calamityLevel?: number;
+  poem: string[];
+}
+
+export interface SaveData {
+  swordSouls: number;
+  selectedStage: StageId;
+  unlockedStages: StageId[];
+  selectedMainArt: ArtId;
+  selectedRoot: RootId;
+  rootLevels: Record<RootId, number>;
+  unlockedRelics: RelicId[];
+  selectedRelic: RelicId | null;
+  calamityLevel: number;
+  maxCalamity: number;
+  unlockedFusions: FusionId[];
+  unlockedRealms: RealmId[];
+  records: VerdictRecord[];
+  muted: boolean;
+  paceMode: PaceMode;
+}
+
+export interface MonsterSlot {
+  active: boolean;
+  kind: MonsterKind;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  radius: number;
+  damage: number;
+  xpValue: number;
+  hitFlash: number;
+  staggerTimer: number;
+  hitTiltX: number;
+  aiTimer: number;
+  lungeState: "none" | "telegraph" | "lunging";
+  lungeDirX: number;
+  lungeDirZ: number;
+  dissolve: number; // 0 alive, 0..1 dying
+  deathColorR: number;
+  deathColorG: number;
+  deathColorB: number;
+  thunderMarks: number;
+  thunderDecay: number;
+  burnTimer: number;
+  burnDps: number;
+  slowFactor: number;
+  slowTimer: number;
+  talismanTimer: number;
+  talismanDmg: number;
+  seed: number;
+  scale: number;
+  facing: number;
+}
+
+export interface SpiritOrb {
+  active: boolean;
+  x: number;
+  z: number;
+  y: number;
+  vx: number;
+  vz: number;
+  value: number;
+  healAmount: number; // >0 means crimson healing elixir pill
+  magnetized: boolean;
+  age: number;
+}
+
+export interface HazardCircle {
+  active: boolean;
+  kind:
+    | "thunder_borrow"
+    | "thunder_scorch"
+    | "boss_breath"
+    | "demon_wave"
+    | "array_pillar"
+    | "fire_pool"
+    | "thunder_pond"
+    | "qimen_pull"
+    | "frost_nova";
+  x: number;
+  z: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  triggered: boolean;
+  damage: number;
+  color: string;
+}
+
+export interface ActiveProjectile {
+  active: boolean;
+  kind:
+    | "enemy_orb"
+    | "enemy_arc"
+    | "sword_arc"
+    | "lotus_blade"
+    | "fire_ring"
+    | "thunder_bolt_shot"
+    | "willow_wheel"
+    | "bamboo_leaf"
+    | "stele_blade"
+    | "fire_orb_toss";
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  damage: number;
+  angle: number;
+  color: string;
+  pierce: number;
+  returning?: boolean;
+  hitIds: Set<number>;
+}
+
+export interface LotusField {
+  active: boolean;
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  damage: number;
+}
+
+export interface LightningBoltVfx {
+  x1: number;
+  y1: number;
+  z1: number;
+  x2: number;
+  y2: number;
+  z2: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  width: number;
+  isDivine?: boolean;
+  hasForks?: boolean;
+}
+
+export interface SkySwordVfx {
+  active: boolean;
+  x: number;
+  z: number;
+  startY: number;
+  tiltX: number;
+  tiltZ: number;
+  yaw: number;
+  scale: number;
+  age: number;
+  dropDuration: number;
+  holdDuration: number;
+  fadeDuration: number;
+  damage: number;
+  radius: number;
+  colorR: number;
+  colorG: number;
+  colorB: number;
+  impactDone: boolean;
+  isColossal: boolean;
+}
+
+export interface MeteorVfx {
+  active: boolean;
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetZ: number;
+  age: number;
+  flightDuration: number;
+  aftermathDuration: number;
+  radius: number;
+  damage: number;
+  detonateTalismans: boolean;
+  impactDone: boolean;
+  seed: number;
+}
+
+export interface BloomLotusVfx {
+  active: boolean;
+  style: number; // 0=cyan lotus, 1=karma red lotus, 2=samadhi fire ring, 3=bagua shock ring, 4=thunder/talisman seal
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  age: number;
+  duration: number;
+  r: number;
+  g: number;
+  b: number;
+  seed: number;
+  rotSpeed: number;
+}
+
+export interface StarLinkVfx {
+  active: boolean;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface SlashArcVfx {
+  x: number;
+  z: number;
+  angle: number;
+  radius: number;
+  arcSpan: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  isFullCleave: boolean;
+}
+
+export interface ParticleSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  r: number;
+  g: number;
+  b: number;
+  additive: boolean;
+}
+
+export interface HitStreakVfx {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  length: number;
+  width: number;
+  life: number;
+  maxLife: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface HudSnapshot {
+  mode: GameMode;
+  elapsed: number;
+  wallElapsed: number;
+  targetDuration: number;
+  paceMode: PaceMode;
+  stageId: StageId;
+  stageName: string;
+  calamityLevel: number;
+  selectedRelic: RelicId | null;
+  realmId: RealmId;
+  realmName: string;
+  subRealmName: string;
+  xpRatio: number;
+  hp: number;
+  maxHp: number;
+  swordIntent: number; // 0..1
+  playerState: PlayerActionState;
+  meditateProgress: number; // 0..1 while settling into stillness
+  windBuffTimer: number;
+  kills: number;
+  activeMonsters: number;
+  level: number;
+  mainArt: { id: ArtId; name: string; level: number; color: string; maxLevel: number };
+  subArts: Array<{ id: ArtId; name: string; level: number; color: string; maxLevel: number }>;
+  passives: Array<{ id: ArtId; name: string; level: number; color: string; maxLevel: number }>;
+  fusions: Array<{ id: FusionId; name: string; color: string }>;
+  tribulation: TribulationState;
+  muted: boolean;
+  fps: number;
+  drawCalls: number;
+  swordSouls: number;
+  noticeText: string;
+  noticeTimer: number;
+  choices: UpgradeChoice[];
+  encounterChoices: EncounterChoice[];
+  latestVerdict: VerdictRecord | null;
+  compass: {
+    realmId: RealmId;
+    arenaRadius: number;
+    playerX: number;
+    playerZ: number;
+    facingX: number;
+    facingZ: number;
+    zones: Array<{ kind: StageZone["kind"]; x: number; z: number; color: string }>;
+    boss: { x: number; z: number; name: string } | null;
+    elapsed: number;
+  };
+}
+
+export interface DebugGameState {
+  mode: GameMode;
+  fps: number;
+  drawCalls: number;
+  elapsed: number;
+  wallElapsed: number;
+  targetDuration: number;
+  paceMode: PaceMode;
+  stageId: StageId;
+  stageName: string;
+  calamityLevel: number;
+  selectedRelic: RelicId | null;
+  runDamageBonus: number;
+  arenaRadius: number;
+  realm: RealmId;
+  realmName: string;
+  subRealm: string;
+  mainArtId: ArtId;
+  player: {
+    x: number;
+    z: number;
+    hp: number;
+    maxHp: number;
+    state: PlayerActionState;
+    swordIntent: number;
+    windBuffTimer: number;
+    root: RootId;
+    level: number;
+  };
+  activeMonsters: number;
+  hitStreaksActive: number;
+  enemyProjectiles: number;
+  archetypes: {
+    ink_archer: number;
+    lunge_wolf: number;
+    banner_monk: number;
+    ember_imp: number;
+    sword_wraith: number;
+    bamboo_mantis: number;
+    frost_toad: number;
+    shield_guard: number;
+    telegraphed: number;
+  };
+  totalKills: number;
+  arts: Array<{ id: ArtId; slot: ArtSlotType; level: number }>;
+  passives: Array<{ id: ArtId; level: number }>;
+  fusions: FusionId[];
+  zones: Array<{ kind: StageZone["kind"]; x: number; z: number; charge: number }>;
+  tribulation: {
+    active: boolean;
+    id: TribulationState["id"];
+    bossKind: BossKind;
+    bossHp: number;
+    bossMaxHp: number;
+    bossPhase: number;
+  };
+  vfx?: {
+    skySwords: number;
+    meteors: number;
+    bloomLotuses: number;
+    monsterTags: number;
+    arrayLinks: number;
+    cinemaDim: number;
+  };
+  swordSouls: number;
+}

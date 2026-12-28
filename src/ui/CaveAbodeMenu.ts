@@ -1,0 +1,322 @@
+import {
+  ARTS_DATA,
+  FUSION_RECIPES,
+  MAIN_ART_IDS,
+  MONSTER_CODEX,
+  PASSIVE_ART_IDS,
+  RELICS_DATA,
+  ROOTS_DATA,
+  SCHOOL_META,
+  SUB_ART_IDS,
+} from "../data/artsData";
+import { STAGES_DATA, getStageDef } from "../data/stagesData";
+import type { ArtId, PaceMode, RelicId, RootId, SaveData, StageId } from "../types";
+
+type CaveTab = "stages" | "roots" | "codex" | "records";
+
+export class CaveAbodeMenu {
+  readonly root: HTMLDivElement;
+  private tab: CaveTab = "stages";
+  private onStart: () => void;
+  private onSelectStage: (id: StageId) => void;
+  private onUnlockStage: (id: StageId) => void;
+  private onSelectMainArt: (id: ArtId) => void;
+  private onSelectRoot: (id: RootId) => void;
+  private onUpgradeRoot: (id: RootId) => void;
+  private onRelicAction: (id: RelicId) => void;
+  private onSetCalamity: (level: number) => void;
+  private onSetPace: (mode: PaceMode) => void;
+  private latestSave: SaveData | null = null;
+  private lastRenderKey = "";
+
+  constructor(handlers: {
+    onStart: () => void;
+    onSelectStage: (id: StageId) => void;
+    onUnlockStage: (id: StageId) => void;
+    onSelectMainArt: (id: ArtId) => void;
+    onSelectRoot: (id: RootId) => void;
+    onUpgradeRoot: (id: RootId) => void;
+    onRelicAction: (id: RelicId) => void;
+    onSetCalamity: (level: number) => void;
+    onSetPace: (mode: PaceMode) => void;
+  }) {
+    this.onStart = handlers.onStart;
+    this.onSelectStage = handlers.onSelectStage;
+    this.onUnlockStage = handlers.onUnlockStage;
+    this.onSelectMainArt = handlers.onSelectMainArt;
+    this.onSelectRoot = handlers.onSelectRoot;
+    this.onUpgradeRoot = handlers.onUpgradeRoot;
+    this.onRelicAction = handlers.onRelicAction;
+    this.onSetCalamity = handlers.onSetCalamity;
+    this.onSetPace = handlers.onSetPace;
+
+    this.root = document.createElement("div");
+    this.root.className = "overlay-backdrop menu-vista pointer-on";
+  }
+
+  render(visible: boolean, save: SaveData): void {
+    this.root.style.display = visible ? "flex" : "none";
+    if (!visible) return;
+    this.latestSave = save;
+
+    const key = [
+      this.tab,
+      save.swordSouls,
+      save.selectedStage,
+      save.unlockedStages.join(","),
+      save.selectedMainArt,
+      save.selectedRoot,
+      save.selectedRelic ?? "",
+      save.unlockedRelics.join(","),
+      save.calamityLevel,
+      save.maxCalamity,
+      save.paceMode,
+      JSON.stringify(save.rootLevels),
+      save.unlockedFusions.length,
+      save.records.length,
+    ].join(":");
+    if (key === this.lastRenderKey) return;
+    this.lastRenderKey = key;
+
+    const activeStage = getStageDef(save.selectedStage);
+    const activeWeapon = ARTS_DATA[save.selectedMainArt];
+    const activeRoot = ROOTS_DATA.find((r) => r.id === save.selectedRoot) ?? ROOTS_DATA[0];
+    const activeRelic = save.selectedRelic ? RELICS_DATA.find((r) => r.id === save.selectedRelic) : null;
+    const masteryDmgPct = (save.unlockedFusions.length * 2.5).toFixed(1).replace(/\.0$/, "");
+    const masteryXpPct = save.unlockedFusions.length * 3;
+    const soulMultTotal = (1 + save.calamityLevel * 0.18).toFixed(2).replace(/\.00$/, ".0");
+
+    const stagesHtml = STAGES_DATA.map((st) => {
+      const unlocked = save.unlockedStages.includes(st.id);
+      const selected = save.selectedStage === st.id;
+      const canBuy = !unlocked && save.swordSouls >= st.unlockCost;
+      const hintText =
+        st.unlockRealmHint === "foundation"
+          ? "筑基"
+          : st.unlockRealmHint === "core"
+            ? "结丹"
+            : st.unlockRealmHint === "nascent"
+              ? "元婴"
+              : "";
+      return `
+        <div class="stage-card${selected ? " selected" : ""}${unlocked ? "" : " locked"}" data-select-stage="${st.id}">
+          <div class="root-head">
+            <span class="root-name" style="color:${st.accentColor}">${st.name}</span>
+            <span class="stage-mult">剑魄 ×${st.soulMult.toFixed(2).replace(/\.00$/, ".0")}</span>
+          </div>
+          <div class="stage-sub">${st.subtitle}</div>
+          <div class="root-desc"><b>${st.mechanicName}</b>：${st.mechanicDesc}</div>
+          <div class="stage-foot">
+            ${
+              unlocked
+                ? `<span class="stage-tag">${selected ? "已择此境" : "点击入此境"}</span>`
+                : `<button class="mini-btn" data-unlock-stage="${st.id}" ${canBuy ? "" : "disabled"}>启封 · ${st.unlockCost} 剑魄（或${hintText}）</button>`
+            }
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const weaponsHtml = MAIN_ART_IDS.map((wid) => {
+      const w = ARTS_DATA[wid];
+      const sc = SCHOOL_META[w.school];
+      const badgeGlyph = wid === "fire_furnace" ? "炉" : sc.short;
+      const selected = save.selectedMainArt === wid;
+      return `
+        <button class="weapon-chip${selected ? " selected" : ""}" data-select-weapon="${wid}" style="--wcol:${w.color}">
+          <span class="weapon-chip-school">${badgeGlyph}</span>
+          <span>${w.name}</span>
+        </button>
+      `;
+    }).join("");
+
+    const relicsHtml = RELICS_DATA.map((rel) => {
+      const unlocked = save.unlockedRelics.includes(rel.id);
+      const equipped = save.selectedRelic === rel.id;
+      const canBuy = unlocked || save.swordSouls >= rel.cost;
+      return `
+        <button class="relic-chip${equipped ? " selected" : ""}${unlocked ? "" : " locked"}" data-relic="${rel.id}" style="--wcol:${rel.color}" ${canBuy ? "" : "disabled"} title="${rel.summary}">
+          <span class="relic-head"><b>${rel.name}</b><span class="relic-cost">${equipped ? "已佩" : unlocked ? "可佩" : `${rel.cost}魄`}</span></span>
+          <span class="relic-desc">${rel.summary}</span>
+        </button>
+      `;
+    }).join("");
+
+    const rootsHtml = ROOTS_DATA.map((r) => {
+      const lv = save.rootLevels[r.id];
+      const selected = save.selectedRoot === r.id;
+      const isMax = lv >= r.maxLevel;
+      const nextCost = isMax ? 0 : r.costs[lv];
+      const canBuy = !isMax && save.swordSouls >= nextCost;
+      return `
+        <div class="root-card${selected ? " selected" : ""}" data-select-root="${r.id}">
+          <div class="root-head">
+            <span class="root-name" style="color:${r.color}">${r.name}</span>
+            <span class="root-lv">${lv === 0 ? "未启" : `${lv} / ${r.maxLevel} 阶`}</span>
+          </div>
+          <div class="root-desc">${r.baseDesc}<br/>${r.perLevelDesc}</div>
+          <button class="mini-btn" data-upgrade-root="${r.id}" ${canBuy ? "" : "disabled"}>
+            ${isMax ? "已圆满" : `${lv === 0 ? "启灵" : "淬炼"} · ${nextCost} 剑魄`}
+          </button>
+        </div>
+      `;
+    }).join("");
+
+    const fusionsHtml = FUSION_RECIPES.map((f) => {
+      const unlocked = save.unlockedFusions.includes(f.id);
+      const sc = SCHOOL_META[f.school];
+      return `
+        <div class="codex-item">
+          <div class="codex-title" style="color:${unlocked ? f.color : "#4d5254"}">
+            ${unlocked ? "已悟 · " : "待证 · "}《${f.name}》（${sc.name}）
+          </div>
+          <div class="codex-desc">${f.description}</div>
+        </div>
+      `;
+    }).join("");
+
+    const miniArtsHtml = [...MAIN_ART_IDS, ...SUB_ART_IDS, ...PASSIVE_ART_IDS]
+      .map((id) => {
+        const a = ARTS_DATA[id];
+        const slot = a.slot === "main" ? "主" : a.slot === "sub" ? "辅" : "心";
+        return `<div class="codex-chip"><span class="art-dot" style="background:${a.color}"></span><span>${a.name}</span><span class="codex-slot">${slot}</span></div>`;
+      })
+      .join("");
+
+    const monsterChipsHtml = MONSTER_CODEX.map(
+      (mon) =>
+        `<div class="codex-chip" title="${mon.desc}"><span class="art-dot" style="background:${mon.color}"></span><span>${mon.name}</span><span class="codex-slot">${mon.tag}</span></div>`
+    ).join("");
+
+    const recordsHtml =
+      save.records.length === 0
+        ? `<div class="codex-item"><div class="codex-desc">尚无渡劫留痕。入山一战，判词自归卷中。</div></div>`
+        : save.records
+            .slice(0, 8)
+            .map(
+              (rec) => `
+          <div class="record-item">
+            <div class="codex-title" style="color:${rec.outcome === "victory" ? "#2b7a78" : "#6c4844"}">
+              ${rec.outcome === "victory" ? "飞升" : "归山"} · ${rec.stageName ?? "问道仙台"}${rec.calamityLevel ? ` · 第${rec.calamityLevel}劫` : ""} · ${rec.realmName} · 斩妖 ${rec.kills}（+${rec.soulsEarned} 剑魄）
+            </div>
+            <div class="codex-desc">${rec.poem.join("")}</div>
+          </div>
+        `
+            )
+            .join("");
+
+    const bodyHtml =
+      this.tab === "stages"
+        ? `<div class="stages-grid">${stagesHtml}</div>`
+        : this.tab === "roots"
+          ? `<div class="weapon-row-label">本命主修（开局四选一）</div><div class="weapon-row">${weaponsHtml}</div><div class="weapon-desc-line">${activeWeapon.summary}</div><div class="weapon-row-label">古宝佩玉（可佩 1 枚，点选炼制/佩戴）</div><div class="relics-grid">${relicsHtml}</div><div class="weapon-row-label" style="margin-top:8px">灵根淬炼</div><div class="roots-grid">${rootsHtml}</div>`
+          : this.tab === "codex"
+            ? `<div class="mastery-banner">剑谱悟道：已证 ${save.unlockedFusions.length}/${FUSION_RECIPES.length} 门合道 · 永久全伤 <b>+${masteryDmgPct}%</b> · 灵气经验 <b>+${masteryXpPct}%</b></div><div class="codex-list">${fusionsHtml}</div><div class="weapon-row-label" style="margin-top:12px">全部神通（4 主修 + 12 辅修 + 6 心法）</div><div class="codex-chips">${miniArtsHtml}</div><div class="weapon-row-label" style="margin-top:12px">百妖图录（${MONSTER_CODEX.length} 种妖魔 + 6 尊渡劫妖王）</div><div class="codex-chips">${monsterChipsHtml}</div>`
+            : `<div class="records-list">${recordsHtml}</div>`;
+
+    this.root.innerHTML = `
+      <div class="menu-layout">
+        <div class="title-column">
+          <div>
+            <h1 class="game-title">云深剑鸣<span class="title-seal">悟道</span></h1>
+            <p class="game-tagline" style="margin-top:12px">
+              停步止水，观太极聚灵蓄剑意；<br/>
+              动身化虹，于墨潮留白间一剑破万法。
+            </p>
+          </div>
+          <div class="loadout-summary">
+            <span>${activeStage.name}</span>
+            <span class="sep">·</span>
+            <span>${activeWeapon.name}</span>
+            <span class="sep">·</span>
+            <span>${activeRoot.name}</span>
+            ${activeRelic ? `<span class="sep">·</span><span style="color:${activeRelic.color}">${activeRelic.name}</span>` : ""}
+          </div>
+          <div class="calamity-row">
+            <span class="calamity-label">天劫契约</span>
+            <div class="calamity-ctrl">
+              <button class="calamity-btn" data-calamity-step="-1" ${save.calamityLevel <= 0 ? "disabled" : ""}>−</button>
+              <span class="calamity-val">${save.calamityLevel === 0 ? "凡境（0劫）" : `第 ${save.calamityLevel} 劫`}</span>
+              <button class="calamity-btn" data-calamity-step="1" ${save.calamityLevel >= save.maxCalamity ? "disabled" : ""}>+</button>
+            </div>
+            <span class="calamity-mult">魄 ×${soulMultTotal}</span>
+          </div>
+          <div class="pace-switch">
+            <button class="pace-btn${save.paceMode === "standard" ? " active" : ""}" data-pace="standard">标准十五刻（15分）</button>
+            <button class="pace-btn${save.paceMode === "condensed" ? " active" : ""}" data-pace="condensed">凝缩悟道（7.5分）</button>
+          </div>
+          <button class="primary-ink-btn" data-start>入山修行</button>
+        </div>
+
+        <div class="cave-panel">
+          <div class="cave-tabs">
+            <div class="tab-group">
+              <button class="tab-btn${this.tab === "stages" ? " active" : ""}" data-tab="stages">秘境择地</button>
+              <button class="tab-btn${this.tab === "roots" ? " active" : ""}" data-tab="roots">本命·灵根</button>
+              <button class="tab-btn${this.tab === "codex" ? " active" : ""}" data-tab="codex">藏剑图鉴</button>
+              <button class="tab-btn${this.tab === "records" ? " active" : ""}" data-tab="records">判词录</button>
+            </div>
+            <div class="soul-count">剑魄 ${save.swordSouls}</div>
+          </div>
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector("[data-start]")?.addEventListener("click", () => this.onStart());
+    this.root.querySelectorAll("[data-pace]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.onSetPace((el as HTMLElement).dataset.pace as PaceMode);
+      });
+    });
+    this.root.querySelectorAll("[data-calamity-step]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const delta = Number((el as HTMLElement).dataset.calamityStep || 0);
+        this.onSetCalamity(save.calamityLevel + delta);
+      });
+    });
+    this.root.querySelectorAll("[data-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.tab = (el as HTMLElement).dataset.tab as CaveTab;
+        if (this.latestSave) {
+          this.lastRenderKey = "";
+          this.render(true, this.latestSave);
+        }
+      });
+    });
+    this.root.querySelectorAll("[data-select-stage]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("[data-unlock-stage]")) return;
+        this.onSelectStage((el as HTMLElement).dataset.selectStage as StageId);
+      });
+    });
+    this.root.querySelectorAll("[data-unlock-stage]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onUnlockStage((el as HTMLElement).dataset.unlockStage as StageId);
+      });
+    });
+    this.root.querySelectorAll("[data-select-weapon]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.onSelectMainArt((el as HTMLElement).dataset.selectWeapon as ArtId);
+      });
+    });
+    this.root.querySelectorAll("[data-relic]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.onRelicAction((el as HTMLElement).dataset.relic as RelicId);
+      });
+    });
+    this.root.querySelectorAll("[data-select-root]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("[data-upgrade-root]")) return;
+        this.onSelectRoot((el as HTMLElement).dataset.selectRoot as RootId);
+      });
+    });
+    this.root.querySelectorAll("[data-upgrade-root]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onUpgradeRoot((el as HTMLElement).dataset.upgradeRoot as RootId);
+      });
+    });
+  }
+}

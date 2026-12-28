@@ -1,0 +1,572 @@
+import * as THREE from "three";
+import { MAX_MONSTERS, MAX_ORBS } from "../combat/HordeManager";
+import type { HordeManager } from "../combat/HordeManager";
+import type { PlayerController } from "../combat/PlayerController";
+import type { TribulationState } from "../types";
+import {
+  IMMORTAL_FRAG,
+  IMMORTAL_VERT,
+  MONSTER_FRAG,
+  MONSTER_VERT,
+  SHADOW_VERT,
+  SHADOW_FRAG,
+  SOFT_DISC_VERT,
+  SOFT_ORB_FRAG,
+} from "./shaders/inkShaders";
+
+interface MonsterBatch {
+  mesh: THREE.Mesh;
+  offsets: Float32Array;
+  states: Float32Array;
+  extras: Float32Array;
+  deathColors: Float32Array;
+  tilts: Float32Array;
+  attrOffset: THREE.InstancedBufferAttribute;
+  attrState: THREE.InstancedBufferAttribute;
+  attrExtra: THREE.InstancedBufferAttribute;
+  attrDeath: THREE.InstancedBufferAttribute;
+  attrTilt: THREE.InstancedBufferAttribute;
+  uniforms: Record<string, THREE.IUniform>;
+  count: number;
+}
+
+export interface EntityTexturePack {
+  immortal: THREE.Texture;
+  crow: THREE.Texture;
+  wolf: THREE.Texture;
+  golem: THREE.Texture;
+  fox: THREE.Texture;
+  imp: THREE.Texture;
+  wraith: THREE.Texture;
+  mantis: THREE.Texture;
+  toad: THREE.Texture;
+  bronze: THREE.Texture;
+  warden: THREE.Texture;
+  dragon: THREE.Texture;
+  swordDemon: THREE.Texture;
+  innerDemon: THREE.Texture;
+  bambooSpirit: THREE.Texture;
+  frostSerpent: THREE.Texture;
+}
+
+export class EntityRenderer {
+  private readonly immortalMat: THREE.ShaderMaterial;
+  private readonly immortalMesh: THREE.Mesh;
+  private readonly immortalShadow: THREE.Mesh;
+
+  private readonly bossMat: THREE.ShaderMaterial;
+  private readonly bossMesh: THREE.Mesh;
+  private readonly bossShadow: THREE.Mesh;
+
+  private readonly crowBatch: MonsterBatch;
+  private readonly wolfBatch: MonsterBatch;
+  private readonly golemBatch: MonsterBatch;
+  private readonly foxBatch: MonsterBatch;
+  private readonly impBatch: MonsterBatch;
+  private readonly wraithBatch: MonsterBatch;
+  private readonly mantisBatch: MonsterBatch;
+  private readonly toadBatch: MonsterBatch;
+  private readonly bronzeBatch: MonsterBatch;
+  private readonly wardenBatch: MonsterBatch;
+
+  private readonly shadowMesh: THREE.Mesh;
+  private readonly shadowOffsets: Float32Array;
+  private readonly shadowScales: Float32Array;
+  private readonly shadowAttrOffset: THREE.InstancedBufferAttribute;
+  private readonly shadowAttrScale: THREE.InstancedBufferAttribute;
+
+  private readonly orbMesh: THREE.InstancedMesh;
+  private readonly orbMat: THREE.ShaderMaterial;
+  private readonly orbDummy = new THREE.Object3D();
+  private readonly orbColor = new THREE.Color();
+
+  constructor(scene: THREE.Scene, textures: EntityTexturePack) {
+    // 1. Player white-robed sword immortal (bottom-anchored billboard)
+    const immGeo = new THREE.PlaneGeometry(3.2, 3.2, 8, 12);
+    immGeo.translate(0, 1.56, 0);
+    this.immortalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: textures.immortal },
+        uTime: { value: 0 },
+        uMoveAmt: { value: 0 },
+        uBossRecoilX: { value: 0 },
+        uHitFlash: { value: 0 },
+        uMeditate: { value: 0 },
+        uAuraColor: { value: new THREE.Color("#2B7A78") },
+        uEnvTint: { value: new THREE.Color("#FFFFFF") },
+        uEnvMix: { value: 0 },
+        uDemonSilhouette: { value: 0 },
+      },
+      vertexShader: IMMORTAL_VERT,
+      fragmentShader: IMMORTAL_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.immortalMesh = new THREE.Mesh(immGeo, this.immortalMat);
+    this.immortalMesh.frustumCulled = false;
+    this.immortalMesh.renderOrder = 20;
+    scene.add(this.immortalMesh);
+
+    const pShadowGeo = new THREE.PlaneGeometry(2.55, 2.55);
+    pShadowGeo.rotateX(-Math.PI / 2);
+    this.immortalShadow = new THREE.Mesh(
+      pShadowGeo,
+      new THREE.ShaderMaterial({
+        vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `varying vec2 vUv; void main(){ float r = length(vUv * 2.0 - 1.0); float a = (1.0 - smoothstep(0.08, 1.0, r)) * 0.56; if(a<0.01) discard; gl_FragColor = vec4(0.06, 0.08, 0.09, a); }`,
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    this.immortalShadow.position.y = 0.03;
+    scene.add(this.immortalShadow);
+
+    // 2. Boss billboard with bespoke textures per BossKind
+    const bossGeo = new THREE.PlaneGeometry(1, 1);
+    bossGeo.translate(0, 0.48, 0);
+    this.bossMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: textures.dragon },
+        uTime: { value: 0 },
+        uMoveAmt: { value: 0.6 },
+        uBossRecoilX: { value: 0 },
+        uHitFlash: { value: 0 },
+        uMeditate: { value: 0.35 },
+        uAuraColor: { value: new THREE.Color("#6D5AA8") },
+        uEnvTint: { value: new THREE.Color("#C6CBD4") },
+        uEnvMix: { value: 0.16 },
+        uDemonSilhouette: { value: 0 },
+      },
+      vertexShader: IMMORTAL_VERT,
+      fragmentShader: IMMORTAL_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.bossMesh = new THREE.Mesh(bossGeo, this.bossMat);
+    this.bossMesh.visible = false;
+    this.bossMesh.frustumCulled = false;
+    this.bossMesh.renderOrder = 24;
+    this.bossMesh.userData = {
+      dragon: textures.dragon,
+      swordDemon: textures.swordDemon,
+      innerDemon: textures.innerDemon,
+      bambooSpirit: textures.bambooSpirit,
+      frostSerpent: textures.frostSerpent,
+    };
+    scene.add(this.bossMesh);
+
+    this.bossShadow = new THREE.Mesh(pShadowGeo.clone(), this.immortalShadow.material);
+    this.bossShadow.visible = false;
+    this.bossShadow.position.y = 0.03;
+    scene.add(this.bossShadow);
+
+    // 3. Instanced monster batches (frustumCulled MUST be false; hidden batches cost 0 drawCalls!)
+    this.crowBatch = this.createMonsterBatch(scene, textures.crow, MAX_MONSTERS);
+    this.wolfBatch = this.createMonsterBatch(scene, textures.wolf, MAX_MONSTERS);
+    this.golemBatch = this.createMonsterBatch(scene, textures.golem, MAX_MONSTERS);
+    this.foxBatch = this.createMonsterBatch(scene, textures.fox, 800);
+    this.impBatch = this.createMonsterBatch(scene, textures.imp, 800);
+    this.wraithBatch = this.createMonsterBatch(scene, textures.wraith, 800);
+    this.mantisBatch = this.createMonsterBatch(scene, textures.mantis, 800);
+    this.toadBatch = this.createMonsterBatch(scene, textures.toad, 800);
+    this.bronzeBatch = this.createMonsterBatch(scene, textures.bronze, 800);
+    this.wardenBatch = this.createMonsterBatch(scene, textures.warden, 160);
+
+    // 4. Instanced grounded ink shadows
+    const shGeo = new THREE.InstancedBufferGeometry();
+    const baseQuad = new THREE.PlaneGeometry(1.15, 1.15);
+    shGeo.index = baseQuad.index;
+    shGeo.setAttribute("position", baseQuad.getAttribute("position"));
+    shGeo.setAttribute("uv", baseQuad.getAttribute("uv"));
+    this.shadowOffsets = new Float32Array(MAX_MONSTERS * 3);
+    this.shadowScales = new Float32Array(MAX_MONSTERS);
+    this.shadowAttrOffset = new THREE.InstancedBufferAttribute(this.shadowOffsets, 3);
+    this.shadowAttrScale = new THREE.InstancedBufferAttribute(this.shadowScales, 1);
+    shGeo.setAttribute("aOffset", this.shadowAttrOffset);
+    shGeo.setAttribute("aScale", this.shadowAttrScale);
+    shGeo.instanceCount = 0;
+
+    const shMat = new THREE.ShaderMaterial({
+      vertexShader: SHADOW_VERT,
+      fragmentShader: SHADOW_FRAG,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.shadowMesh = new THREE.Mesh(shGeo, shMat);
+    this.shadowMesh.frustumCulled = false;
+    this.shadowMesh.renderOrder = 2;
+    scene.add(this.shadowMesh);
+
+    // 5. Instanced soft glowing radial jade pearls
+    const orbGeo = new THREE.PlaneGeometry(0.62, 0.62);
+    this.orbMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
+        uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
+      },
+      vertexShader: SOFT_DISC_VERT,
+      fragmentShader: SOFT_ORB_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    this.orbMesh = new THREE.InstancedMesh(orbGeo, this.orbMat, MAX_ORBS);
+    this.orbMesh.frustumCulled = false;
+    this.orbMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.orbMesh.renderOrder = 12;
+    scene.add(this.orbMesh);
+  }
+
+  private createMonsterBatch(scene: THREE.Scene, tex: THREE.Texture, maxCount: number): MonsterBatch {
+    const geo = new THREE.InstancedBufferGeometry();
+    const quad = new THREE.PlaneGeometry(1, 1);
+    quad.translate(0, 0.5, 0);
+    geo.index = quad.index;
+    geo.setAttribute("position", quad.getAttribute("position"));
+    geo.setAttribute("uv", quad.getAttribute("uv"));
+
+    const offsets = new Float32Array(maxCount * 3);
+    const states = new Float32Array(maxCount * 4);
+    const extras = new Float32Array(maxCount * 4);
+    const deathColors = new Float32Array(maxCount * 3);
+    const tilts = new Float32Array(maxCount);
+
+    const attrOffset = new THREE.InstancedBufferAttribute(offsets, 3);
+    const attrState = new THREE.InstancedBufferAttribute(states, 4);
+    const attrExtra = new THREE.InstancedBufferAttribute(extras, 4);
+    const attrDeath = new THREE.InstancedBufferAttribute(deathColors, 3);
+    const attrTilt = new THREE.InstancedBufferAttribute(tilts, 1);
+
+    geo.setAttribute("aOffset", attrOffset);
+    geo.setAttribute("aState", attrState);
+    geo.setAttribute("aExtra", attrExtra);
+    geo.setAttribute("aDeathColor", attrDeath);
+    geo.setAttribute("aHitTilt", attrTilt);
+    geo.instanceCount = 0;
+
+    const uniforms: Record<string, THREE.IUniform> = {
+      uMap: { value: tex },
+      uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
+      uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
+      uTime: { value: 0 },
+      uEnvTint: { value: new THREE.Color("#FFFFFF") },
+      uEnvMix: { value: 0.0 },
+      uDarkMode: { value: 0.0 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: MONSTER_VERT,
+      fragmentShader: MONSTER_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 14;
+    scene.add(mesh);
+
+    return {
+      mesh,
+      offsets,
+      states,
+      extras,
+      deathColors,
+      tilts,
+      attrOffset,
+      attrState,
+      attrExtra,
+      attrDeath,
+      attrTilt,
+      uniforms,
+      count: 0,
+    };
+  }
+
+  private pushBatch(
+    batch: MonsterBatch,
+    x: number,
+    y: number,
+    z: number,
+    hpRatio: number,
+    hitFlash: number,
+    dissolve: number,
+    scale: number,
+    seed: number,
+    facing: number,
+    marks: number,
+    burn: number,
+    dr: number,
+    dg: number,
+    db: number,
+    tilt: number
+  ): void {
+    const i = batch.count;
+    if (i >= batch.attrOffset.count) return;
+    batch.offsets[i * 3] = x;
+    batch.offsets[i * 3 + 1] = y;
+    batch.offsets[i * 3 + 2] = z;
+
+    batch.states[i * 4] = hpRatio;
+    batch.states[i * 4 + 1] = hitFlash;
+    batch.states[i * 4 + 2] = dissolve;
+    batch.states[i * 4 + 3] = scale;
+
+    batch.extras[i * 4] = seed;
+    batch.extras[i * 4 + 1] = facing;
+    batch.extras[i * 4 + 2] = marks;
+    batch.extras[i * 4 + 3] = burn;
+
+    batch.deathColors[i * 3] = dr;
+    batch.deathColors[i * 3 + 1] = dg;
+    batch.deathColors[i * 3 + 2] = db;
+
+    batch.tilts[i] = tilt;
+    batch.count += 1;
+  }
+
+  private finalizeBatch(batch: MonsterBatch, elapsed: number, camRight: THREE.Vector3, camUp: THREE.Vector3): void {
+    const geo = batch.mesh.geometry as THREE.InstancedBufferGeometry;
+    geo.instanceCount = batch.count;
+    batch.mesh.visible = batch.count > 0;
+    if (batch.count === 0) return;
+    batch.attrOffset.needsUpdate = true;
+    batch.attrState.needsUpdate = true;
+    batch.attrExtra.needsUpdate = true;
+    batch.attrDeath.needsUpdate = true;
+    batch.attrTilt.needsUpdate = true;
+    batch.uniforms.uTime.value = elapsed;
+    batch.uniforms.uCameraRight.value.copy(camRight);
+    batch.uniforms.uCameraUp.value.copy(camUp);
+  }
+
+  update(
+    elapsed: number,
+    player: PlayerController,
+    horde: HordeManager,
+    tribulation: TribulationState,
+    camera: THREE.PerspectiveCamera,
+    camRight: THREE.Vector3,
+    camUp: THREE.Vector3,
+    darkStormMix = 0
+  ): void {
+    // 1. Player immortal sprite
+    const bob = Math.sin(elapsed * 2.5) * 0.08;
+    this.immortalMesh.position.set(player.x, bob, player.z);
+    this.immortalMesh.quaternion.copy(camera.quaternion);
+    this.immortalMesh.scale.x = player.facingSign;
+    this.immortalMat.uniforms.uTime.value = elapsed;
+    this.immortalMat.uniforms.uMoveAmt.value = player.state === "moving" || player.state === "dashing" ? 1 : 0;
+    this.immortalMat.uniforms.uHitFlash.value = player.hitFlash;
+    this.immortalMat.uniforms.uMeditate.value = player.meditateProgress;
+    this.immortalMat.uniforms.uEnvTint.value.set(darkStormMix > 0.3 ? "#D3DCE0" : "#FFFFFF");
+    this.immortalMat.uniforms.uEnvMix.value = darkStormMix * 0.25;
+    this.immortalShadow.position.set(player.x, 0.03, player.z);
+
+    // 2. Boss billboard using bespoke Song-Yuan ink sprites
+    if (tribulation.active && tribulation.bossKind !== "none") {
+      this.bossMesh.visible = true;
+      this.bossShadow.visible = true;
+      const bk = tribulation.bossKind;
+      let tex = this.bossMesh.userData.dragon;
+      let scale = 14.4;
+      let aura = "#D6AE45";
+      let envTint = "#E0D6BA";
+      let envMix = 0.12;
+      let yBase = 1.65;
+
+      if (bk === "heart_sword") {
+        tex = this.bossMesh.userData.swordDemon;
+        scale = 7.4;
+        aura = "#8A6AD8";
+        envTint = "#C8CBD4";
+        envMix = 0.16;
+        yBase = 0.3;
+      } else if (bk === "inner_demon") {
+        tex = this.bossMesh.userData.innerDemon;
+        scale = 8.4;
+        aura = "#B83B2A";
+        envTint = "#D2D6DC";
+        envMix = 0.18;
+        yBase = 0.55;
+      } else if (bk === "bamboo_spirit") {
+        tex = this.bossMesh.userData.bambooSpirit;
+        scale = 13.2;
+        aura = "#4F9B7D";
+        envTint = "#D4E8DA";
+        envMix = 0.1;
+        yBase = 1.1;
+      } else if (bk === "sword_colossus") {
+        tex = this.bossMesh.userData.swordDemon;
+        scale = 13.8;
+        aura = "#C67B3E";
+        envTint = "#E3C0A2";
+        envMix = 0.2;
+        yBase = 0.9;
+      } else if (bk === "frost_serpent") {
+        tex = this.bossMesh.userData.frostSerpent;
+        scale = 13.6;
+        aura = "#6FA8CC";
+        envTint = "#D2E4F2";
+        envMix = 0.12;
+        yBase = 1.45;
+      }
+
+      this.bossMat.uniforms.uMap.value = tex;
+      this.bossMat.uniforms.uTime.value = elapsed;
+      this.bossMat.uniforms.uBossRecoilX.value = tribulation.bossRecoilX;
+      this.bossMat.uniforms.uHitFlash.value = tribulation.bossHitFlash;
+      this.bossMat.uniforms.uDemonSilhouette.value = 0.0;
+      this.bossMat.uniforms.uAuraColor.value.set(aura);
+      this.bossMat.uniforms.uMeditate.value = 0.65;
+      this.bossMat.uniforms.uEnvTint.value.set(envTint);
+      this.bossMat.uniforms.uEnvMix.value = envMix;
+      this.bossMesh.position.set(
+        tribulation.bossX,
+        yBase + Math.sin(elapsed * 1.9) * 0.26,
+        tribulation.bossZ
+      );
+      this.bossMesh.quaternion.copy(camera.quaternion);
+      this.bossMesh.scale.set(scale, scale, 1);
+      this.bossShadow.position.set(tribulation.bossX, 0.03, tribulation.bossZ);
+      this.bossShadow.scale.set(scale * 0.42, scale * 0.42, 1);
+    } else {
+      this.bossMesh.visible = false;
+      this.bossShadow.visible = false;
+    }
+
+    // Atmospheric tinting
+    for (const b of [
+      this.crowBatch,
+      this.wolfBatch,
+      this.golemBatch,
+      this.foxBatch,
+      this.impBatch,
+      this.wraithBatch,
+      this.mantisBatch,
+      this.toadBatch,
+      this.bronzeBatch,
+      this.wardenBatch,
+    ]) {
+      b.uniforms.uEnvTint.value.set(darkStormMix > 0.25 ? "#66747E" : "#F3EDE0");
+      b.uniforms.uEnvMix.value = darkStormMix > 0.25 ? 0.62 * darkStormMix : 0.0;
+      b.uniforms.uDarkMode.value =
+        b === this.golemBatch || b === this.bronzeBatch ? darkStormMix * 0.88 : darkStormMix * 0.8;
+    }
+
+    // 3. Populate instanced monster batches & ground shadows
+    this.crowBatch.count = 0;
+    this.wolfBatch.count = 0;
+    this.golemBatch.count = 0;
+    this.foxBatch.count = 0;
+    this.impBatch.count = 0;
+    this.wraithBatch.count = 0;
+    this.mantisBatch.count = 0;
+    this.toadBatch.count = 0;
+    this.bronzeBatch.count = 0;
+    this.wardenBatch.count = 0;
+    let shCount = 0;
+
+    const list = horde.monsters;
+    for (let i = 0; i < MAX_MONSTERS; i++) {
+      const m = list[i];
+      if (!m.active) continue;
+      const hpRatio = m.hp / Math.max(1, m.maxHp);
+      // Volatile ember_imp carries persistent subtle cinnabar ember glow so danger reads immediately!
+      const burnFlag = m.kind === "ember_imp" ? 1 : m.burnTimer > 0 ? 1 : 0;
+      let batch = this.golemBatch;
+      if (m.kind === "crow") batch = this.crowBatch;
+      else if (m.kind === "ink_archer") batch = this.foxBatch;
+      else if (m.kind === "wolf" || m.kind === "lunge_wolf" || m.kind === "shadow_clone") batch = this.wolfBatch;
+      else if (m.kind === "ember_imp") batch = this.impBatch;
+      else if (m.kind === "sword_wraith") batch = this.wraithBatch;
+      else if (m.kind === "bamboo_mantis") batch = this.mantisBatch;
+      else if (m.kind === "frost_toad") batch = this.toadBatch;
+      else if (m.kind === "shield_guard") batch = this.bronzeBatch;
+      else if (m.kind === "elite_warden" || m.kind === "banner_monk") batch = this.wardenBatch;
+
+      const yOffset =
+        m.kind === "crow"
+          ? 0.35 + Math.sin(elapsed * 5 + m.seed) * 0.14
+          : m.kind === "ink_archer"
+            ? 0.14 + Math.sin(elapsed * 3.4 + m.seed) * 0.07
+            : m.kind === "frost_toad"
+              ? Math.max(0, Math.sin(horde.animClock * 4.2 + m.seed)) * 0.38
+              : 0;
+      // Telegraphing lunge wolf / sword wraith flashes faint crimson warning pulse
+      const displayFlash =
+        m.lungeState === "telegraph" ? Math.max(m.hitFlash, 0.42 + 0.22 * Math.sin(elapsed * 22)) : m.hitFlash;
+
+      this.pushBatch(
+        batch,
+        m.x,
+        yOffset,
+        m.z,
+        hpRatio,
+        displayFlash,
+        m.dissolve,
+        m.scale,
+        m.seed,
+        m.facing,
+        m.thunderMarks,
+        burnFlag,
+        m.deathColorR,
+        m.deathColorG,
+        m.deathColorB,
+        m.hitTiltX
+      );
+
+      if (m.dissolve < 0.7 && shCount < MAX_MONSTERS) {
+        this.shadowOffsets[shCount * 3] = m.x;
+        this.shadowOffsets[shCount * 3 + 1] = 0;
+        this.shadowOffsets[shCount * 3 + 2] = m.z;
+        this.shadowScales[shCount] = m.scale * 0.78;
+        shCount += 1;
+      }
+    }
+
+    this.finalizeBatch(this.crowBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.wolfBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.golemBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.foxBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.impBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.wraithBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.mantisBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.toadBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.bronzeBatch, elapsed, camRight, camUp);
+    this.finalizeBatch(this.wardenBatch, elapsed, camRight, camUp);
+
+    (this.shadowMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = shCount;
+    this.shadowAttrOffset.needsUpdate = true;
+    this.shadowAttrScale.needsUpdate = true;
+
+    // 4. Populate spirit orbs
+    this.orbMat.uniforms.uCameraRight.value.copy(camRight);
+    this.orbMat.uniforms.uCameraUp.value.copy(camUp);
+    let orbCount = 0;
+    for (let i = 0; i < MAX_ORBS; i++) {
+      const o = horde.orbs[i];
+      if (!o.active) continue;
+      this.orbDummy.position.set(o.x, o.y, o.z);
+      const s = o.healAmount > 0 ? 1.4 : 0.72 + Math.min(0.38, o.value * 0.03);
+      this.orbDummy.scale.set(s, s, s);
+      this.orbDummy.rotation.set(0, 0, 0);
+      this.orbDummy.updateMatrix();
+      this.orbMesh.setMatrixAt(orbCount, this.orbDummy.matrix);
+      if (o.healAmount > 0) {
+        this.orbColor.setRGB(0.88, 0.28, 0.22);
+      } else {
+        this.orbColor.setRGB(0.24, 0.68, 0.66);
+      }
+      this.orbMesh.setColorAt(orbCount, this.orbColor);
+      orbCount += 1;
+    }
+    this.orbMesh.count = orbCount;
+    this.orbMesh.instanceMatrix.needsUpdate = true;
+    if (this.orbMesh.instanceColor) this.orbMesh.instanceColor.needsUpdate = true;
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "cloud-sword-chime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 8035 --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 8035 --host 127.0.0.1",
+    "process-assets": "node scripts/process-assets.mjs",
+    "verify": "node scripts/verify-game.mjs"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "playwright": "^1.56.0",
+    "sharp": "^0.33.5",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11"
+  }
+}

@@ -1,0 +1,255 @@
+import * as THREE from "three";
+import { GameEngine } from "./core/GameEngine";
+import type { ArtId, FusionId, HudSnapshot, StageId } from "./types";
+import { BambooSlipModal } from "./ui/BambooSlipModal";
+import { CaveAbodeMenu } from "./ui/CaveAbodeMenu";
+import { HudOverlay } from "./ui/HudOverlay";
+import { TouchControls } from "./ui/TouchControls";
+import { VerdictScrollModal } from "./ui/VerdictScrollModal";
+import "./ui/styles.css";
+
+declare global {
+  interface Window {
+    advanceTime?: (ms: number) => void;
+    render_game_to_text?: () => string;
+    __cloudSwordDebug?: {
+      start: () => void;
+      setKey: (code: string, pressed: boolean) => void;
+      jumpStage: (stage: "foundation" | "core" | "nascent" | "dragon") => void;
+      spawnHorde: (count: number) => void;
+      spawnArchetypes: () => void;
+      spawnNewBestiary: () => void;
+      testBestiaryMechanics: () => {
+        shieldLightDmg: number;
+        shieldThunderDmg: number;
+        emberBlastDealtDmg: boolean;
+        wraithTelegraphed: boolean;
+        toadFired: boolean;
+      };
+      spawnEncounter: (offsetX?: number, offsetZ?: number) => void;
+      setPlayerPos: (x: number, z: number) => void;
+      maxFusionPair: (id: FusionId) => void;
+      addSouls: (n: number) => void;
+      grantFullIntent: () => void;
+      damageBossToZero: () => void;
+      killPlayer: () => void;
+      setPlayerHp: (hp: number) => void;
+      triggerBorrowThunder: () => void;
+      unlockStage: (id: StageId) => boolean;
+      selectStage: (id: StageId) => void;
+      selectMainArt: (id: ArtId) => void;
+      fillAllSlots: () => string[];
+      teleportToFirstZone: () => boolean;
+      giveCloseRangeBuild: () => void;
+      triggerVfxShowcase: (scene: "cleave_lotus" | "ten_thousand_swords" | "karma_meteor" | "thunder_starry") => void;
+    };
+  }
+}
+
+async function loadInkTexture(loader: THREE.TextureLoader, url: string): Promise<THREE.Texture> {
+  const tex = await loader.loadAsync(url);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+async function bootstrap(): Promise<void> {
+  const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
+  const uiRoot = document.getElementById("ui-root") as HTMLDivElement;
+
+  const loader = new THREE.TextureLoader();
+  const [
+    immortal,
+    crow,
+    wolf,
+    golem,
+    fox,
+    imp,
+    wraith,
+    mantis,
+    toad,
+    bronze,
+    warden,
+    dragon,
+    swordDemon,
+    innerDemon,
+    bambooSpirit,
+    frostSerpent,
+    pine,
+    bambooTex,
+    swordsTex,
+    frostTex,
+  ] = await Promise.all([
+    loadInkTexture(loader, "./assets/immortal.png"),
+    loadInkTexture(loader, "./assets/monster-crow.png"),
+    loadInkTexture(loader, "./assets/monster-wolf.png"),
+    loadInkTexture(loader, "./assets/monster-golem.png"),
+    loadInkTexture(loader, "./assets/monster-fox.png"),
+    loadInkTexture(loader, "./assets/monster-imp.png"),
+    loadInkTexture(loader, "./assets/monster-wraith.png"),
+    loadInkTexture(loader, "./assets/monster-mantis.png"),
+    loadInkTexture(loader, "./assets/monster-toad.png"),
+    loadInkTexture(loader, "./assets/monster-bronze.png"),
+    loadInkTexture(loader, "./assets/monster-warden.png"),
+    loadInkTexture(loader, "./assets/boss-dragon.png"),
+    loadInkTexture(loader, "./assets/boss-sword-demon.png"),
+    loadInkTexture(loader, "./assets/boss-inner-demon.png"),
+    loadInkTexture(loader, "./assets/boss-bamboo-spirit.png"),
+    loadInkTexture(loader, "./assets/boss-frost-serpent.png"),
+    loadInkTexture(loader, "./assets/scenery-pine.png"),
+    loadInkTexture(loader, "./assets/scenery-bamboo.png"),
+    loadInkTexture(loader, "./assets/scenery-swords.png"),
+    loadInkTexture(loader, "./assets/scenery-frost.png"),
+  ]);
+
+  let engineRef: GameEngine | null = null;
+
+  const hud = new HudOverlay(
+    () => engineRef?.toggleMute(),
+    () => engineRef?.togglePause()
+  );
+  const bamboo = new BambooSlipModal((idx) => engineRef?.selectChoice(idx));
+  const cave = new CaveAbodeMenu({
+    onStart: () => engineRef?.startNewRun(),
+    onSelectStage: (id) => engineRef?.selectStage(id),
+    onUnlockStage: (id) => engineRef?.unlockStage(id),
+    onSelectMainArt: (id) => engineRef?.selectMainArt(id),
+    onSelectRoot: (id) => engineRef?.selectRoot(id),
+    onUpgradeRoot: (id) => engineRef?.upgradeRoot(id),
+    onRelicAction: (id) => engineRef?.relicAction(id),
+    onSetCalamity: (lv) => engineRef?.setCalamityLevel(lv),
+    onSetPace: (m) => engineRef?.setPaceMode(m),
+  });
+  const verdict = new VerdictScrollModal(
+    () => engineRef?.startNewRun(),
+    () => engineRef?.returnToMenu()
+  );
+  const touch = new TouchControls(() => engineRef?.queueDash());
+
+  uiRoot.appendChild(hud.root);
+  uiRoot.appendChild(touch.root);
+  uiRoot.appendChild(bamboo.root);
+  uiRoot.appendChild(cave.root);
+  uiRoot.appendChild(verdict.root);
+
+  const handleHudUpdate = (snap: HudSnapshot) => {
+    hud.render(snap);
+    touch.setVisible(snap.mode === "playing");
+    bamboo.render(snap);
+    if (engineRef) {
+      cave.render(snap.mode === "menu", engineRef.save.snapshot);
+    }
+    verdict.render(snap);
+  };
+
+  const engine = new GameEngine(
+    canvas,
+    {
+      immortal,
+      crow,
+      wolf,
+      golem,
+      fox,
+      imp,
+      wraith,
+      mantis,
+      toad,
+      bronze,
+      warden,
+      dragon,
+      swordDemon,
+      innerDemon,
+      bambooSpirit,
+      frostSerpent,
+      pine,
+      bamboo: bambooTex,
+      swords: swordsTex,
+      frost: frostTex,
+    },
+    { onHudUpdate: handleHudUpdate }
+  );
+  engineRef = engine;
+  cave.render(true, engine.save.snapshot);
+  engine.start();
+
+  // Deterministic automation hooks
+  window.advanceTime = (ms: number) => {
+    const fixedDt = 1 / 60;
+    const steps = Math.max(1, Math.round(ms / (1000 / 60)));
+    for (let i = 0; i < steps; i++) {
+      if (engineRef) {
+        engineRef.touchMoveX = touch.moveX;
+        engineRef.touchMoveZ = touch.moveZ;
+      }
+      engine.step(fixedDt);
+    }
+    engine.pushHud();
+    engine.renderFrame();
+  };
+
+  // Keep touch input synced inside real rAF loop (cleaned up on pagehide)
+  let syncRafId = 0;
+  const syncTouch = () => {
+    if (engineRef) {
+      engineRef.touchMoveX = touch.moveX;
+      engineRef.touchMoveZ = touch.moveZ;
+    }
+    syncRafId = window.requestAnimationFrame(syncTouch);
+  };
+  syncRafId = window.requestAnimationFrame(syncTouch);
+  window.addEventListener("pagehide", () => {
+    window.cancelAnimationFrame(syncRafId);
+    touch.dispose();
+    engine.dispose();
+  });
+
+  window.render_game_to_text = () => JSON.stringify(engine.getDebugState());
+
+  window.__cloudSwordDebug = {
+    start: () => engine.startNewRun(),
+    setKey: (code, pressed) => engine.setKeyVirtual(code, pressed),
+    jumpStage: (stage) => engine.debugJumpStage(stage),
+    spawnHorde: (count) => engine.debugSpawnHorde(count),
+    spawnArchetypes: () => engine.debugSpawnArchetypes(),
+    spawnNewBestiary: () => engine.debugSpawnNewBestiary(),
+    testBestiaryMechanics: () => engine.debugTestBestiaryMechanics(),
+    spawnEncounter: (offsetX, offsetZ) => engine.debugSpawnEncounter(offsetX, offsetZ),
+    setPlayerPos: (x, z) => engine.debugSetPlayerPos(x, z),
+    maxFusionPair: (id) => engine.debugMaxFusionPair(id),
+    addSouls: (n) => {
+      engine.save.addSouls(n);
+      engine.pushHud();
+    },
+    grantFullIntent: () => {
+      engine.player.grantFullIntent();
+      engine.pushHud();
+    },
+    damageBossToZero: () => engine.debugFinishBoss(),
+    killPlayer: () => engine.debugDefeatPlayer(),
+    setPlayerHp: (hp) => {
+      engine.player.hp = Math.min(engine.player.maxHp, hp);
+      engine.pushHud();
+    },
+    triggerBorrowThunder: () => {
+      engine.player.grantFullIntent();
+      engine.pushHud();
+    },
+    unlockStage: (id) => {
+      engine.save.unlockStage(id, 0);
+      engine.selectStage(id);
+      return true;
+    },
+    selectStage: (id) => engine.selectStage(id),
+    selectMainArt: (id) => engine.selectMainArt(id),
+    fillAllSlots: () => engine.debugFillAllSlots(),
+    teleportToFirstZone: () => engine.debugTeleportToFirstZone(),
+    giveCloseRangeBuild: () => engine.debugGiveCloseRangeBuild(),
+    triggerVfxShowcase: (scene) => engine.debugTriggerVfxShowcase(scene),
+  };
+}
+
+bootstrap().catch((err) => {
+  console.error("Failed to initialize 《云深剑鸣》:", err);
+});
