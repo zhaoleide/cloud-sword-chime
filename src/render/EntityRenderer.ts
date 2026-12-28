@@ -38,6 +38,7 @@ interface MonsterBatch {
 
 export interface EntityTexturePack {
   immortal: THREE.Texture;
+  immortalTiers?: THREE.Texture[];
   crow: THREE.Texture;
   wolf: THREE.Texture;
   golem: THREE.Texture;
@@ -56,6 +57,7 @@ export interface EntityTexturePack {
 }
 
 export class EntityRenderer {
+  private readonly immortalTiers: THREE.Texture[];
   private readonly immortalMat: THREE.ShaderMaterial;
   private readonly immortalMesh: THREE.Mesh;
   private readonly immortalShadow: THREE.Mesh;
@@ -93,12 +95,25 @@ export class EntityRenderer {
   private readonly orbColor = new THREE.Color();
 
   constructor(scene: THREE.Scene, textures: EntityTexturePack) {
-    // 1. Player white-robed sword immortal (bottom-anchored billboard)
+    this.immortalTiers =
+      textures.immortalTiers && textures.immortalTiers.length >= 5
+        ? textures.immortalTiers
+        : [
+            textures.immortal,
+            textures.immortal,
+            textures.immortal,
+            textures.immortal,
+            textures.immortal,
+          ];
+
+    // 1. Player white-robed / evolved sword immortal (bottom-anchored billboard)
     const immGeo = new THREE.PlaneGeometry(3.2, 3.2, 8, 12);
     immGeo.translate(0, 1.56, 0);
     this.immortalMat = new THREE.ShaderMaterial({
       uniforms: {
-        uMap: { value: textures.immortal },
+        uMap: { value: this.immortalTiers[0] },
+        uMapPrev: { value: this.immortalTiers[0] },
+        uTierBlend: { value: 0 },
         uTime: { value: 0 },
         uMoveAmt: { value: 0 },
         uBossRecoilX: { value: 0 },
@@ -138,9 +153,9 @@ export class EntityRenderer {
     this.immortalShadow.position.y = 0.03;
     scene.add(this.immortalShadow);
 
-    // 1b. v3.3 Back Regalia Billboard (silk ribbons / Dao wheel / sword wings / crown seal)
-    const haloGeo = new THREE.PlaneGeometry(6.8, 6.4);
-    haloGeo.translate(0.24, 2.08, -0.04);
+    // 1b. v3.4 Back Regalia Billboard (elemental aura / Dharma ring / 16 god-rays / light plumes)
+    const haloGeo = new THREE.PlaneGeometry(7.6, 7.2);
+    haloGeo.translate(0.20, 2.24, -0.04);
     this.immortalBackHaloMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -162,8 +177,8 @@ export class EntityRenderer {
     this.immortalBackHaloMesh.renderOrder = 19;
     scene.add(this.immortalBackHaloMesh);
 
-    // 1c. v3.3 Grounded Immortal Pedestal (compass ring -> golden lotus -> nine-palace ring)
-    const pedGeo = new THREE.PlaneGeometry(5.2, 5.2);
+    // 1c. v3.4 Grounded Immortal Pedestal (compass ring -> lotus -> nine-palace ring + pulse wave)
+    const pedGeo = new THREE.PlaneGeometry(5.6, 5.6);
     pedGeo.rotateX(-Math.PI / 2);
     this.immortalPedestalMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -185,9 +200,9 @@ export class EntityRenderer {
     this.immortalPedestalMesh.renderOrder = 6;
     scene.add(this.immortalPedestalMesh);
 
-    // 1d. v3.3 Level-Up & Breakthrough Skyward Ascension Pillar
-    const pillarGeo = new THREE.PlaneGeometry(5.4, 17.5);
-    pillarGeo.translate(0, 8.75, 0);
+    // 1d. v3.4 Level-Up & Breakthrough Skyward Ascension Pillar
+    const pillarGeo = new THREE.PlaneGeometry(5.8, 18.0);
+    pillarGeo.translate(0, 9.0, 0);
     this.ascensionPillarMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -213,6 +228,8 @@ export class EntityRenderer {
     this.bossMat = new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: textures.dragon },
+        uMapPrev: { value: textures.dragon },
+        uTierBlend: { value: 0 },
         uTime: { value: 0 },
         uMoveAmt: { value: 0.6 },
         uBossRecoilX: { value: 0 },
@@ -443,16 +460,25 @@ export class EntityRenderer {
     camUp: THREE.Vector3,
     darkStormMix = 0
   ): void {
-    // 1. Player immortal sprite + v3.3 evolving form regalia & ascension pillar
-    const tierVal = player.formTierSmooth;
+    // 1. Player immortal sprite + v3.4 bespoke 5-stage evolution & luminous VFX
+    const tierVal = Math.max(0, Math.min(4, player.formTierSmooth));
     const burst = player.levelUpBurst;
-    const formScale = (1 + tierVal * 0.035) * (1 + burst * 0.06);
-    const hoverY = tierVal * 0.055 + Math.sin(elapsed * 2.5) * (0.08 + tierVal * 0.018);
+    const tierScales = [1.0, 1.10, 1.22, 1.34, 1.46];
+    const lowIdx = Math.min(4, Math.floor(tierVal));
+    const tierFrac = tierVal - lowIdx;
+    const highIdx = tierFrac < 0.001 ? lowIdx : Math.min(4, lowIdx + 1);
+    const baseFormScale = tierScales[lowIdx] + (tierScales[highIdx] - tierScales[lowIdx]) * tierFrac;
+    const formScale = baseFormScale * (1 + burst * 0.06);
+    const baseHover = tierVal >= 2.5 ? 0.14 + (tierVal - 2.5) * 0.12 : tierVal * 0.04;
+    const hoverY = baseHover + Math.sin(elapsed * 2.5) * (0.08 + tierVal * 0.022);
     const moveAmt = player.state === "moving" || player.state === "dashing" ? 1 : 0;
 
     this.immortalMesh.position.set(player.x, hoverY, player.z);
     this.immortalMesh.quaternion.copy(camera.quaternion);
     this.immortalMesh.scale.set(player.facingSign * formScale, formScale, 1);
+    this.immortalMat.uniforms.uMapPrev.value = this.immortalTiers[lowIdx];
+    this.immortalMat.uniforms.uMap.value = this.immortalTiers[highIdx];
+    this.immortalMat.uniforms.uTierBlend.value = tierFrac;
     this.immortalMat.uniforms.uTime.value = elapsed;
     this.immortalMat.uniforms.uMoveAmt.value = moveAmt;
     this.immortalMat.uniforms.uHitFlash.value = player.hitFlash;
@@ -465,16 +491,17 @@ export class EntityRenderer {
     this.immortalMat.uniforms.uLevelBurst.value = burst;
     this.immortalMat.uniforms.uSwordIntent.value = player.swordIntent;
 
-    const shadowScale = 1 + tierVal * 0.05;
+    const shadowScale = 1 + tierVal * 0.07;
     this.immortalShadow.position.set(player.x, 0.03, player.z);
     this.immortalShadow.scale.set(shadowScale, shadowScale, 1);
 
     const showEvolution = tierVal > 0.02 || burst > 0.02;
     this.immortalBackHaloMesh.visible = showEvolution;
     if (showEvolution) {
+      const haloScale = (0.94 + tierVal * 0.055) * (1 + burst * 0.06);
       this.immortalBackHaloMesh.position.set(player.x, hoverY, player.z);
       this.immortalBackHaloMesh.quaternion.copy(camera.quaternion);
-      this.immortalBackHaloMesh.scale.set(player.facingSign * formScale, formScale, 1);
+      this.immortalBackHaloMesh.scale.set(player.facingSign * haloScale, haloScale, 1);
       this.immortalBackHaloMat.uniforms.uTime.value = elapsed;
       this.immortalBackHaloMat.uniforms.uFormTier.value = tierVal;
       this.immortalBackHaloMat.uniforms.uMoveAmt.value = moveAmt;
@@ -484,7 +511,7 @@ export class EntityRenderer {
 
     this.immortalPedestalMesh.visible = showEvolution;
     if (showEvolution) {
-      const pedScale = 0.92 + tierVal * 0.08 + burst * 0.12;
+      const pedScale = 0.95 + tierVal * 0.11 + burst * 0.12;
       this.immortalPedestalMesh.position.set(player.x, 0.065, player.z);
       this.immortalPedestalMesh.scale.setScalar(pedScale);
       this.immortalPedestalMat.uniforms.uTime.value = elapsed;

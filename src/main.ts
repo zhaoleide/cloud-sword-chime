@@ -68,6 +68,10 @@ async function bootstrap(): Promise<void> {
   const loader = new THREE.TextureLoader();
   const [
     immortal,
+    immortalTier1,
+    immortalTier2,
+    immortalTier3,
+    immortalTier4,
     crow,
     wolf,
     golem,
@@ -97,6 +101,10 @@ async function bootstrap(): Promise<void> {
     chaosSwordTex,
   ] = await Promise.all([
     loadInkTexture(loader, "./assets/immortal.png"),
+    loadInkTexture(loader, "./assets/immortal-tier1.png"),
+    loadInkTexture(loader, "./assets/immortal-tier2.png"),
+    loadInkTexture(loader, "./assets/immortal-tier3.png"),
+    loadInkTexture(loader, "./assets/immortal-tier4.png"),
     loadInkTexture(loader, "./assets/monster-crow.png"),
     loadInkTexture(loader, "./assets/monster-wolf.png"),
     loadInkTexture(loader, "./assets/monster-golem.png"),
@@ -183,6 +191,7 @@ async function bootstrap(): Promise<void> {
     canvas,
     {
       immortal,
+      immortalTiers: [immortal, immortalTier1, immortalTier2, immortalTier3, immortalTier4],
       crow,
       wolf,
       golem,
