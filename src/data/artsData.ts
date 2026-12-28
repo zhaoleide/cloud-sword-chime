@@ -5,8 +5,10 @@ import type {
   EncounterChoice,
   FusionId,
   FusionRecipe,
+  ImmortalFormTier,
   MeridianDefinition,
   MeridianId,
+  RealmId,
   RelicDefinition,
   RelicId,
   RootDefinition,
@@ -763,4 +765,51 @@ export function computeCultivationBonuses(levels?: Partial<Record<MeridianId, nu
     rerollsPerRun: reroll,
     revivesPerRun: nirvana,
   };
+}
+
+export const IMMORTAL_FORM_NAMES: Record<ImmortalFormTier, string> = {
+  0: "素衣剑客",
+  1: "青玉流风",
+  2: "金丹法环",
+  3: "元婴羽化",
+  4: "化神谪仙",
+};
+
+export function computeImmortalForm(params: {
+  level: number;
+  realmId: RealmId;
+  fusionCount: number;
+  cultivationRanks: number;
+  isMenu: boolean;
+}): { tier: ImmortalFormTier; name: string } {
+  const { level, realmId, fusionCount, cultivationRanks, isMenu } = params;
+  if (isMenu) {
+    const menuTier: ImmortalFormTier =
+      cultivationRanks >= 42
+        ? 4
+        : cultivationRanks >= 30
+          ? 3
+          : cultivationRanks >= 18
+            ? 2
+            : cultivationRanks >= 8
+              ? 1
+              : 0;
+    return { tier: menuTier, name: IMMORTAL_FORM_NAMES[menuTier] };
+  }
+  const cultFloor = cultivationRanks >= 34 ? 2 : cultivationRanks >= 12 ? 1 : 0;
+  const lvTier = level >= 14 ? 4 : level >= 10 ? 3 : level >= 6 ? 2 : level >= 3 ? 1 : 0;
+  const realmTier =
+    realmId === "ascension"
+      ? 4
+      : realmId === "nascent"
+        ? 3
+        : realmId === "core"
+          ? 2
+          : realmId === "foundation"
+            ? 1
+            : 0;
+  const fusionTier =
+    fusionCount >= 2 || (fusionCount >= 1 && level >= 11) ? 4 : fusionCount >= 1 ? 3 : 0;
+  const tier = Math.min(4, Math.max(cultFloor, lvTier, realmTier, fusionTier)) as ImmortalFormTier;
+  return { tier, name: IMMORTAL_FORM_NAMES[tier] };
 }

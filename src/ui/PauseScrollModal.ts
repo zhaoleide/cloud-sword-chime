@@ -46,6 +46,7 @@ export class PauseScrollModal {
       snap.kills,
       Math.round(snap.metrics.totalDamage),
       snap.cultivationRank,
+      snap.formTier,
       snap.revivesLeft,
       snap.mainArt.id,
       snap.mainArt.level,
@@ -131,6 +132,8 @@ export class PauseScrollModal {
               ${snap.calamityLevel > 0 ? `<span>·</span><span>第${snap.calamityLevel}劫</span>` : ""}
               <span>·</span>
               <span>${snap.cultivationTitle}${snap.cultivationRank > 0 ? `(${snap.cultivationRank})` : ""}</span>
+              <span>·</span>
+              <span>仙姿：${snap.formName}</span>
               ${snap.revivesLeft > 0 ? `<span>·</span><span>涅槃×${snap.revivesLeft}</span>` : ""}
               <span>·</span>
               <span>${formatTime(snap.wallElapsed)}</span>

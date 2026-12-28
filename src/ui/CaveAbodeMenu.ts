@@ -1,6 +1,7 @@
 import {
   ARTS_DATA,
   computeCultivationBonuses,
+  computeImmortalForm,
   FUSION_RECIPES,
   MAIN_ART_IDS,
   MERIDIANS_DATA,
@@ -105,6 +106,13 @@ export class CaveAbodeMenu {
     const activeRoot = ROOTS_DATA.find((r) => r.id === save.selectedRoot) ?? ROOTS_DATA[0];
     const activeRelic = save.selectedRelic ? RELICS_DATA.find((r) => r.id === save.selectedRelic) : null;
     const cult = computeCultivationBonuses(save.meridianLevels);
+    const initForm = computeImmortalForm({
+      level: 1,
+      realmId: "qi",
+      fusionCount: 0,
+      cultivationRanks: cult.totalRanks,
+      isMenu: true,
+    });
     const masteryDmgPct = (save.unlockedFusions.length * 2.5).toFixed(1).replace(/\.0$/, "");
     const masteryXpPct = save.unlockedFusions.length * 3;
     const soulMultTotal = (1 + save.calamityLevel * 0.18).toFixed(2).replace(/\.00$/, ".0");
@@ -299,7 +307,7 @@ export class CaveAbodeMenu {
         : this.tab === "roots"
           ? `<div class="weapon-row-label">本命主修（开局四选一）</div><div class="weapon-row">${weaponsHtml}</div><div class="weapon-desc-line">${activeWeapon.summary}</div><div class="weapon-row-label">古宝佩玉（可佩 1 枚，点选炼制/佩戴）</div><div class="relics-grid">${relicsHtml}</div><div class="weapon-row-label" style="margin-top:8px">灵根淬炼</div><div class="roots-grid">${rootsHtml}</div>`
           : this.tab === "cultivation"
-            ? `<div class="cultivation-banner"><div class="cult-banner-top"><div><span class="cult-realm-badge">${cult.realmTitle}</span><span class="cult-rank-text">周天道躯 ${cult.totalRanks} / ${cult.maxTotalRanks} 重</span></div><button class="mini-btn reset-cult-btn" data-reset-cultivation ${cult.totalRanks > 0 ? "" : "disabled"}>散功重修 · 无损返魄</button></div><div class="cult-stats-row">${cultBonusChips}</div></div><div class="meridians-grid">${meridiansHtml}</div>`
+            ? `<div class="cultivation-banner"><div class="cult-banner-top"><div><span class="cult-realm-badge">${cult.realmTitle}</span><span class="cult-rank-text">周天道躯 ${cult.totalRanks} / ${cult.maxTotalRanks} 重 · 道躯法相「${initForm.name}」</span></div><button class="mini-btn reset-cult-btn" data-reset-cultivation ${cult.totalRanks > 0 ? "" : "disabled"}>散功重修 · 无损返魄</button></div><div class="cult-stats-row">${cultBonusChips}</div></div><div class="meridians-grid">${meridiansHtml}</div>`
             : this.tab === "codex"
               ? `<div class="mastery-banner">剑谱悟道：已证 ${save.unlockedFusions.length}/${FUSION_RECIPES.length} 门合道 · 永久全伤 <b>+${masteryDmgPct}%</b> · 灵气经验 <b>+${masteryXpPct}%</b></div><div class="codex-list">${fusionsHtml}</div><div class="weapon-row-label" style="margin-top:12px">全部神通（4 主修 + 12 辅修 + 6 心法）</div><div class="codex-chips">${miniArtsHtml}</div><div class="weapon-row-label" style="margin-top:12px">百妖图录（${MONSTER_CODEX.length} 种妖魔 + 14 尊渡劫妖王）</div><div class="codex-chips">${monsterChipsHtml}</div>`
               : `<div class="records-list">${recordsHtml}</div>`;

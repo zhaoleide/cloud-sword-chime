@@ -8,11 +8,13 @@ import { RealmDirector, isFinalAscensionBoss } from "../combat/RealmDirector";
 import {
   ARTS_DATA,
   computeCultivationBonuses,
+  computeImmortalForm,
   ENCOUNTER_CHOICES,
   FUSION_RECIPES,
   getMeridianDef,
   getRelicDef,
   getRootDef,
+  SCHOOL_META,
 } from "../data/artsData";
 import {
   ARENA_RADIUS,
@@ -35,6 +37,7 @@ import type {
   FusionId,
   GameMode,
   HudSnapshot,
+  ImmortalFormTier,
   MeridianId,
   PaceMode,
   RealmId,
@@ -121,6 +124,9 @@ export class GameEngine {
   private damageStats = new Map<DamageSourceId, { damage: number; kills: number }>();
   private counterHits = 0;
   private elitesKilled = 0;
+  private levelUpBurstTimer = 0;
+  private levelUpBurstMax = 1.3;
+  private preModalFormTier: ImmortalFormTier = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -175,6 +181,7 @@ export class GameEngine {
     this.player.reset(root, Math.max(1, this.save.snapshot.rootLevels[root]), this.applyCultivationSnapshot());
     this.arts.codexMasteryCount = this.save.snapshot.unlockedFusions.length;
     this.arts.reset(this.save.snapshot.selectedMainArt);
+    this.syncPlayerForm(0, true);
     this.bindEvents(canvas);
     this.pushHud();
   }
@@ -186,6 +193,63 @@ export class GameEngine {
     this.arts.cultivationCdCut = bonus.cooldownCut;
     this.arts.cultivationXpBonus = bonus.xpBonus;
     return bonus;
+  }
+
+  private syncPlayerForm(dt: number, instant = false): boolean {
+    const realmInfo = getRealmAtTime(
+      this.elapsed,
+      this.save.snapshot.paceMode,
+      this.ascended
+    );
+    const isMenu = this.mode === "menu";
+    const { tier, name } = computeImmortalForm({
+      level: this.level,
+      realmId: realmInfo.realm.id,
+      fusionCount: this.arts.fusions.size,
+      cultivationRanks: this.player.cultivation.totalRanks,
+      isMenu,
+    });
+    const prevTier = this.player.formTier;
+    this.player.formTier = tier;
+    this.player.formName = name;
+    const primarySchool = isMenu
+      ? ARTS_DATA[this.save.snapshot.selectedMainArt].school
+      : this.arts.getPrimarySchool();
+    this.player.schoolAuraHex = SCHOOL_META[primarySchool].color;
+    if (instant) {
+      this.player.formTierSmooth = tier;
+    } else {
+      const k = Math.min(1, dt * 4.5);
+      this.player.formTierSmooth += (tier - this.player.formTierSmooth) * k;
+      if (Math.abs(tier - this.player.formTierSmooth) < 0.005) {
+        this.player.formTierSmooth = tier;
+      }
+    }
+    return tier > prevTier;
+  }
+
+  private triggerAscensionVfx(major: boolean, announceFormName?: string): void {
+    const dur = major ? 2.1 : 1.3;
+    this.levelUpBurstMax = dur;
+    this.levelUpBurstTimer = Math.max(this.levelUpBurstTimer, dur);
+    this.player.levelUpBurst = 1.0;
+    this.sceneMgr.triggerShockwave(this.player.x, this.player.z, major ? 0.044 : 0.026);
+    this.arts.spawnBloomLotus(
+      major ? 3 : 2,
+      this.player.x,
+      0.16,
+      this.player.z,
+      major ? 7.8 : 5.4,
+      major ? 1.05 : 0.72,
+      major ? "#F0CA58" : this.player.schoolAuraHex,
+      major ? 1.25 : 0.9
+    );
+    if (major) {
+      this.sceneMgr.triggerThunderFlash(0.26);
+    }
+    if (announceFormName) {
+      this.showNotice(`法相蜕变 · 「${announceFormName}」`, 3.2);
+    }
   }
 
   private bindEvents(canvas: HTMLCanvasElement): void {
@@ -364,6 +428,9 @@ export class GameEngine {
     this.damageStats.clear();
     this.counterHits = 0;
     this.elitesKilled = 0;
+    this.levelUpBurstTimer = 0;
+    this.preModalFormTier = this.player.formTier;
+    this.syncPlayerForm(0, true);
     this.showNotice(
       `${stageDef.name} · ${stageDef.mechanicName}${snap.calamityLevel > 0 ? ` · 第${snap.calamityLevel}劫` : ""}`,
       3.2
@@ -401,7 +468,10 @@ export class GameEngine {
 
   returnToMenu(): void {
     this.mode = "menu";
+    this.levelUpBurstTimer = 0;
+    this.player.levelUpBurst = 0;
     this.sceneMgr.setMonoInvert(0);
+    this.syncPlayerForm(0, true);
     this.pushHud();
   }
 
@@ -458,6 +528,7 @@ export class GameEngine {
   selectMainArt(artId: ArtId): void {
     if (this.save.selectMainArt(artId)) {
       this.arts.reset(artId);
+      this.syncPlayerForm(0, true);
       this.pushHud();
     }
   }
@@ -486,6 +557,7 @@ export class GameEngine {
     const ok = this.save.upgradeMeridian(id);
     if (ok) {
       this.applyCultivationSnapshot();
+      this.syncPlayerForm(0, true);
       const def = getMeridianDef(id);
       this.showNotice(`周天通脉 · ${def.name} +1重`, 2.0);
       this.synth.playPickup();
@@ -497,6 +569,7 @@ export class GameEngine {
   resetMeridians(): number {
     const refund = this.save.resetMeridians();
     this.applyCultivationSnapshot();
+    this.syncPlayerForm(0, true);
     if (refund > 0) {
       this.showNotice(`散功重修 · 无损返还 ${refund} 剑魄`, 2.6);
       this.synth.playBreakthrough();
@@ -540,7 +613,7 @@ export class GameEngine {
         this.showNotice("丹鼎余温 · 道心 +35 · 剑魄 +30", 3.2);
       }
       this.synth.playBreakthrough();
-      this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.025);
+      this.triggerAscensionVfx(false);
       this.encounterChoices = [];
       this.mode = "playing";
       this.pushHud();
@@ -557,10 +630,16 @@ export class GameEngine {
       const rec = FUSION_RECIPES.find((r) => r.id === unlockedFusion)!;
       this.synth.playBreakthrough();
       this.showNotice(`合道演化 · 《${rec.name}》成！`, 4.0);
-      this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.032);
     } else {
       this.synth.playPickup();
     }
+    this.syncPlayerForm(0, false);
+    const tierIncreased = this.player.formTier > this.preModalFormTier;
+    this.preModalFormTier = this.player.formTier;
+    this.triggerAscensionVfx(
+      tierIncreased || Boolean(unlockedFusion),
+      tierIncreased && !unlockedFusion ? this.player.formName : undefined
+    );
     this.choices = [];
     this.mode = "playing";
     this.pushHud();
@@ -572,6 +651,9 @@ export class GameEngine {
   }
 
   private openLevelUp(biasFusion = false): void {
+    this.preModalFormTier = this.player.formTier;
+    this.syncPlayerForm(0, false);
+    this.triggerAscensionVfx(false);
     this.choices = this.arts.buildUpgradeChoices(biasFusion);
     this.mode = "levelup";
     this.synth.playLevelUp();
@@ -784,7 +866,8 @@ export class GameEngine {
         this.save.unlockRealm(realm);
         this.synth.playBreakthrough();
         this.player.heal(this.player.maxHp * 0.45);
-        this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.038);
+        this.syncPlayerForm(0, false);
+        this.triggerAscensionVfx(true);
         this.showNotice(title, 4.0);
         if (grantBiasLevelup) {
           this.pendingBiasLevelup = true;
@@ -1009,6 +1092,15 @@ export class GameEngine {
     this.env.inCombat = this.mode !== "menu";
     if (this.noticeTimer > 0) this.noticeTimer = Math.max(0, this.noticeTimer - dt);
     if (this.hitstopCooldown > 0) this.hitstopCooldown = Math.max(0, this.hitstopCooldown - dt);
+    if (this.levelUpBurstTimer > 0) {
+      this.levelUpBurstTimer = Math.max(0, this.levelUpBurstTimer - dt);
+    }
+    const rawBurst = this.levelUpBurstTimer / Math.max(0.01, this.levelUpBurstMax);
+    this.player.levelUpBurst =
+      this.mode === "levelup"
+        ? Math.max(rawBurst, 0.52 + 0.12 * Math.sin(this.ambientElapsed * 4.0))
+        : rawBurst;
+    this.syncPlayerForm(dt, this.mode === "menu");
 
     const realmInfo = getRealmAtTime(
       this.elapsed,
@@ -1324,6 +1416,8 @@ export class GameEngine {
       kills: this.horde.totalKills,
       activeMonsters: this.horde.activeCount,
       level: this.level,
+      formTier: this.player.formTier,
+      formName: this.player.formName,
       mainArt: {
         id: mainDef.id,
         name: mainDef.name,
@@ -1478,6 +1572,9 @@ export class GameEngine {
         windBuffTimer: Number(this.player.windBuffTimer.toFixed(2)),
         root: this.player.root,
         level: this.level,
+        formTier: this.player.formTier,
+        formName: this.player.formName,
+        levelUpBurst: Number(this.player.levelUpBurst.toFixed(3)),
       },
       activeMonsters: this.horde.activeCount,
       hitStreaksActive: this.horde.getActiveStreakCount(),
@@ -1984,6 +2081,26 @@ export class GameEngine {
           pierce: 2,
           hitIds: new Set<number>(),
         });
+      }
+    }
+    this.pushHud();
+  }
+
+  debugSetPlayerLevel(level: number, triggerBurst = true): void {
+    this.level = Math.max(1, Math.floor(level));
+    this.xp = 0;
+    this.xpNeeded = xpNeededForLevel(this.level);
+    const tierIncreased = this.syncPlayerForm(0, true);
+    if (triggerBurst) {
+      this.triggerAscensionVfx(
+        tierIncreased || this.player.formTier >= 2,
+        tierIncreased ? this.player.formName : undefined
+      );
+    } else {
+      this.levelUpBurstTimer = 0;
+      this.player.levelUpBurst = 0;
+      if (this.noticeText.startsWith("法相蜕变")) {
+        this.noticeTimer = 0;
       }
     }
     this.pushHud();

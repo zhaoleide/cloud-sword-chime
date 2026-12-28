@@ -4,7 +4,12 @@ import type { HordeManager } from "../combat/HordeManager";
 import type { PlayerController } from "../combat/PlayerController";
 import type { TribulationState } from "../types";
 import {
+  ASCENSION_PILLAR_FRAG,
+  ASCENSION_PILLAR_VERT,
   IMMORTAL_FRAG,
+  IMMORTAL_HALO_FRAG,
+  IMMORTAL_HALO_VERT,
+  IMMORTAL_PEDESTAL_FRAG,
   IMMORTAL_VERT,
   MONSTER_FRAG,
   MONSTER_VERT,
@@ -12,6 +17,7 @@ import {
   SHADOW_FRAG,
   SOFT_DISC_VERT,
   SOFT_ORB_FRAG,
+  TAIJI_VERT,
 } from "./shaders/inkShaders";
 
 interface MonsterBatch {
@@ -53,6 +59,12 @@ export class EntityRenderer {
   private readonly immortalMat: THREE.ShaderMaterial;
   private readonly immortalMesh: THREE.Mesh;
   private readonly immortalShadow: THREE.Mesh;
+  private readonly immortalBackHaloMat: THREE.ShaderMaterial;
+  private readonly immortalBackHaloMesh: THREE.Mesh;
+  private readonly immortalPedestalMat: THREE.ShaderMaterial;
+  private readonly immortalPedestalMesh: THREE.Mesh;
+  private readonly ascensionPillarMat: THREE.ShaderMaterial;
+  private readonly ascensionPillarMesh: THREE.Mesh;
 
   private readonly bossMat: THREE.ShaderMaterial;
   private readonly bossMesh: THREE.Mesh;
@@ -96,6 +108,10 @@ export class EntityRenderer {
         uEnvTint: { value: new THREE.Color("#FFFFFF") },
         uEnvMix: { value: 0 },
         uDemonSilhouette: { value: 0 },
+        uFormTier: { value: 0 },
+        uSchoolColor: { value: new THREE.Color("#2B7A78") },
+        uLevelBurst: { value: 0 },
+        uSwordIntent: { value: 0 },
       },
       vertexShader: IMMORTAL_VERT,
       fragmentShader: IMMORTAL_FRAG,
@@ -122,6 +138,75 @@ export class EntityRenderer {
     this.immortalShadow.position.y = 0.03;
     scene.add(this.immortalShadow);
 
+    // 1b. v3.3 Back Regalia Billboard (silk ribbons / Dao wheel / sword wings / crown seal)
+    const haloGeo = new THREE.PlaneGeometry(6.8, 6.4);
+    haloGeo.translate(0.24, 2.08, -0.04);
+    this.immortalBackHaloMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uFormTier: { value: 0 },
+        uMoveAmt: { value: 0 },
+        uLevelBurst: { value: 0 },
+        uSchoolColor: { value: new THREE.Color("#2B7A78") },
+      },
+      vertexShader: IMMORTAL_HALO_VERT,
+      fragmentShader: IMMORTAL_HALO_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+    });
+    this.immortalBackHaloMesh = new THREE.Mesh(haloGeo, this.immortalBackHaloMat);
+    this.immortalBackHaloMesh.visible = false;
+    this.immortalBackHaloMesh.frustumCulled = false;
+    this.immortalBackHaloMesh.renderOrder = 19;
+    scene.add(this.immortalBackHaloMesh);
+
+    // 1c. v3.3 Grounded Immortal Pedestal (compass ring -> golden lotus -> nine-palace ring)
+    const pedGeo = new THREE.PlaneGeometry(5.2, 5.2);
+    pedGeo.rotateX(-Math.PI / 2);
+    this.immortalPedestalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uFormTier: { value: 0 },
+        uSchoolColor: { value: new THREE.Color("#2B7A78") },
+        uLevelBurst: { value: 0 },
+      },
+      vertexShader: TAIJI_VERT,
+      fragmentShader: IMMORTAL_PEDESTAL_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    this.immortalPedestalMesh = new THREE.Mesh(pedGeo, this.immortalPedestalMat);
+    this.immortalPedestalMesh.visible = false;
+    this.immortalPedestalMesh.frustumCulled = false;
+    this.immortalPedestalMesh.position.y = 0.065;
+    this.immortalPedestalMesh.renderOrder = 6;
+    scene.add(this.immortalPedestalMesh);
+
+    // 1d. v3.3 Level-Up & Breakthrough Skyward Ascension Pillar
+    const pillarGeo = new THREE.PlaneGeometry(5.4, 17.5);
+    pillarGeo.translate(0, 8.75, 0);
+    this.ascensionPillarMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uBurst: { value: 0 },
+        uSchoolColor: { value: new THREE.Color("#2B7A78") },
+      },
+      vertexShader: ASCENSION_PILLAR_VERT,
+      fragmentShader: ASCENSION_PILLAR_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+    });
+    this.ascensionPillarMesh = new THREE.Mesh(pillarGeo, this.ascensionPillarMat);
+    this.ascensionPillarMesh.visible = false;
+    this.ascensionPillarMesh.frustumCulled = false;
+    this.ascensionPillarMesh.renderOrder = 28;
+    scene.add(this.ascensionPillarMesh);
+
     // 2. Boss billboard with bespoke textures per BossKind
     const bossGeo = new THREE.PlaneGeometry(1, 1);
     bossGeo.translate(0, 0.48, 0);
@@ -137,6 +222,10 @@ export class EntityRenderer {
         uEnvTint: { value: new THREE.Color("#C6CBD4") },
         uEnvMix: { value: 0.16 },
         uDemonSilhouette: { value: 0 },
+        uFormTier: { value: 0 },
+        uSchoolColor: { value: new THREE.Color("#6D5AA8") },
+        uLevelBurst: { value: 0 },
+        uSwordIntent: { value: 0 },
       },
       vertexShader: IMMORTAL_VERT,
       fragmentShader: IMMORTAL_FRAG,
@@ -354,18 +443,69 @@ export class EntityRenderer {
     camUp: THREE.Vector3,
     darkStormMix = 0
   ): void {
-    // 1. Player immortal sprite
-    const bob = Math.sin(elapsed * 2.5) * 0.08;
-    this.immortalMesh.position.set(player.x, bob, player.z);
+    // 1. Player immortal sprite + v3.3 evolving form regalia & ascension pillar
+    const tierVal = player.formTierSmooth;
+    const burst = player.levelUpBurst;
+    const formScale = (1 + tierVal * 0.035) * (1 + burst * 0.06);
+    const hoverY = tierVal * 0.055 + Math.sin(elapsed * 2.5) * (0.08 + tierVal * 0.018);
+    const moveAmt = player.state === "moving" || player.state === "dashing" ? 1 : 0;
+
+    this.immortalMesh.position.set(player.x, hoverY, player.z);
     this.immortalMesh.quaternion.copy(camera.quaternion);
-    this.immortalMesh.scale.x = player.facingSign;
+    this.immortalMesh.scale.set(player.facingSign * formScale, formScale, 1);
     this.immortalMat.uniforms.uTime.value = elapsed;
-    this.immortalMat.uniforms.uMoveAmt.value = player.state === "moving" || player.state === "dashing" ? 1 : 0;
+    this.immortalMat.uniforms.uMoveAmt.value = moveAmt;
     this.immortalMat.uniforms.uHitFlash.value = player.hitFlash;
     this.immortalMat.uniforms.uMeditate.value = player.meditateProgress;
+    this.immortalMat.uniforms.uAuraColor.value.set(player.schoolAuraHex);
     this.immortalMat.uniforms.uEnvTint.value.set(darkStormMix > 0.3 ? "#D3DCE0" : "#FFFFFF");
     this.immortalMat.uniforms.uEnvMix.value = darkStormMix * 0.25;
+    this.immortalMat.uniforms.uFormTier.value = tierVal;
+    this.immortalMat.uniforms.uSchoolColor.value.set(player.schoolAuraHex);
+    this.immortalMat.uniforms.uLevelBurst.value = burst;
+    this.immortalMat.uniforms.uSwordIntent.value = player.swordIntent;
+
+    const shadowScale = 1 + tierVal * 0.05;
     this.immortalShadow.position.set(player.x, 0.03, player.z);
+    this.immortalShadow.scale.set(shadowScale, shadowScale, 1);
+
+    const showEvolution = tierVal > 0.02 || burst > 0.02;
+    this.immortalBackHaloMesh.visible = showEvolution;
+    if (showEvolution) {
+      this.immortalBackHaloMesh.position.set(player.x, hoverY, player.z);
+      this.immortalBackHaloMesh.quaternion.copy(camera.quaternion);
+      this.immortalBackHaloMesh.scale.set(player.facingSign * formScale, formScale, 1);
+      this.immortalBackHaloMat.uniforms.uTime.value = elapsed;
+      this.immortalBackHaloMat.uniforms.uFormTier.value = tierVal;
+      this.immortalBackHaloMat.uniforms.uMoveAmt.value = moveAmt;
+      this.immortalBackHaloMat.uniforms.uLevelBurst.value = burst;
+      this.immortalBackHaloMat.uniforms.uSchoolColor.value.set(player.schoolAuraHex);
+    }
+
+    this.immortalPedestalMesh.visible = showEvolution;
+    if (showEvolution) {
+      const pedScale = 0.92 + tierVal * 0.08 + burst * 0.12;
+      this.immortalPedestalMesh.position.set(player.x, 0.065, player.z);
+      this.immortalPedestalMesh.scale.setScalar(pedScale);
+      this.immortalPedestalMat.uniforms.uTime.value = elapsed;
+      this.immortalPedestalMat.uniforms.uFormTier.value = tierVal;
+      this.immortalPedestalMat.uniforms.uSchoolColor.value.set(player.schoolAuraHex);
+      this.immortalPedestalMat.uniforms.uLevelBurst.value = burst;
+    }
+
+    const showPillar = burst > 0.015;
+    this.ascensionPillarMesh.visible = showPillar;
+    if (showPillar) {
+      this.ascensionPillarMesh.position.set(player.x, 0.02, player.z);
+      this.ascensionPillarMesh.rotation.set(
+        0,
+        Math.atan2(camera.position.x - player.x, camera.position.z - player.z),
+        0
+      );
+      this.ascensionPillarMat.uniforms.uTime.value = elapsed;
+      this.ascensionPillarMat.uniforms.uBurst.value = burst;
+      this.ascensionPillarMat.uniforms.uSchoolColor.value.set(player.schoolAuraHex);
+    }
 
     // 2. Boss billboard using bespoke Song-Yuan ink sprites
     if (tribulation.active && tribulation.bossKind !== "none") {
