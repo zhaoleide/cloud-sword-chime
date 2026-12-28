@@ -3,6 +3,7 @@ import type {
   ActiveProjectile,
   ArtId,
   BloomLotusVfx,
+  DamageSourceId,
   FusionId,
   HazardCircle,
   LightningBoltVfx,
@@ -38,7 +39,7 @@ export interface OrbitingSword {
 
 export interface CombatCallbacks {
   onKill: (payload: KillCallbackPayload) => void;
-  onBossDamage: (amount: number, school: SchoolId) => void;
+  onBossDamage: (amount: number, school: SchoolId, source?: DamageSourceId) => void;
   onShockwave: (x: number, z: number, amp: number) => void;
   onPaintSplatter: (x: number, z: number, radius: number, color: string) => void;
   onThunderVfx: (flashStrength: number) => void;
@@ -55,6 +56,7 @@ interface RippleTask {
   school: SchoolId;
   burn: boolean;
   cap: number;
+  source: DamageSourceId;
   slowFactor?: number;
   slowDuration?: number;
   addThunder?: boolean;
@@ -194,7 +196,8 @@ export class DivineArtsSystem {
     angle: number,
     color: string,
     pierce: number,
-    returning?: boolean
+    returning?: boolean,
+    source?: DamageSourceId
   ): void {
     const p = this.projPool.pop();
     if (p) {
@@ -212,6 +215,7 @@ export class DivineArtsSystem {
       p.color = color;
       p.pierce = pierce;
       p.returning = returning;
+      p.source = source;
       p.hitIds.clear();
       this.projectiles.push(p);
     } else {
@@ -230,6 +234,7 @@ export class DivineArtsSystem {
         color,
         pierce,
         returning,
+        source,
         hitIds: new Set<number>(),
       });
     }
@@ -259,7 +264,8 @@ export class DivineArtsSystem {
     damage: number,
     radius: number,
     colorHex: string,
-    isColossal = false
+    isColossal = false,
+    source?: DamageSourceId
   ): void {
     const s = this.skySwords[this.skySwordCursor];
     this.skySwordCursor = (this.skySwordCursor + 1) % MAX_SKY_SWORDS;
@@ -283,6 +289,7 @@ export class DivineArtsSystem {
     s.colorB = b;
     s.impactDone = false;
     s.isColossal = isColossal;
+    s.source = source ?? (isColossal ? "ten_thousand_swords" : "sword_rain");
   }
 
   spawnMeteor(
@@ -293,7 +300,8 @@ export class DivineArtsSystem {
     targetZ: number,
     radius: number,
     damage: number,
-    detonateTalismans: boolean
+    detonateTalismans: boolean,
+    source: DamageSourceId = "meteor_ember"
   ): void {
     const mt = this.meteors[this.meteorCursor];
     this.meteorCursor = (this.meteorCursor + 1) % MAX_METEORS;
@@ -311,6 +319,7 @@ export class DivineArtsSystem {
     mt.detonateTalismans = detonateTalismans;
     mt.impactDone = false;
     mt.seed = Math.random() * 100;
+    mt.source = source;
   }
 
   spawnBloomLotus(
@@ -661,12 +670,13 @@ export class DivineArtsSystem {
           if (rip.burn) {
             m.burnTimer = 2.6;
             m.burnDps = Math.max(m.burnDps, 18);
+            m.burnSource = rip.source;
           }
           if (rip.slowFactor && rip.slowDuration) {
             m.slowFactor = Math.max(m.slowFactor, rip.slowFactor);
             m.slowTimer = Math.max(m.slowTimer, rip.slowDuration);
           }
-          horde.damageMonster(idx, rip.dmg, rip.school, 0, 0, cb.onKill);
+          horde.damageMonster(idx, rip.dmg, rip.school, 0, 0, cb.onKill, true, rip.source);
           if (rip.isStarry && i < 2) {
             this.spawnStarLink(rip.x, rip.z, m.x, m.z, 0.36);
           }
@@ -677,7 +687,7 @@ export class DivineArtsSystem {
         if (rip.hitBoss) {
           const boss = cb.getBossTarget();
           if (boss.active && Math.hypot(boss.x - rip.x, boss.z - rip.z) <= rip.radius + boss.radius) {
-            cb.onBossDamage(rip.dmg * 0.65, rip.school);
+            cb.onBossDamage(rip.dmg * 0.65, rip.school, rip.source);
           }
         }
       }
@@ -817,11 +827,11 @@ export class DivineArtsSystem {
       const near = this.querySnapshot(horde, x, z, 3.6);
       const dmg = (28 + windLv * 12) * this.getGlobalDamageMult(player.root, player.rootLevel);
       for (let i = 0; i < near.length; i++) {
-        horde.damageMonster(near[i], dmg, "sword", 0, 0, cb.onKill);
+        horde.damageMonster(near[i], dmg, "sword", 0, 0, cb.onKill, true, "wind_step");
       }
       const boss = cb.getBossTarget();
       if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= 3.6 + boss.radius) {
-        cb.onBossDamage(dmg * 1.1, "sword");
+        cb.onBossDamage(dmg * 1.1, "sword", "wind_step");
       }
     }
     if (this.fusions.has("thunder_prison")) {
@@ -838,6 +848,7 @@ export class DivineArtsSystem {
         triggered: true,
         damage: 34 * thMult * this.getGlobalDamageMult(player.root, player.rootLevel),
         color: "#6C56AE",
+        source: "thunder_prison",
       });
     }
   }
@@ -845,14 +856,14 @@ export class DivineArtsSystem {
   spawnBambooLeaves(x: number, z: number, angle: number, damage: number): void {
     for (let k = -1; k <= 1; k++) {
       const a = angle + k * 0.28;
-      this.acquireProjectile("bamboo_leaf", x, z, Math.cos(a) * 20, Math.sin(a) * 20, 1.35, 1.05, damage, a, "#3B7A62", 18);
+      this.acquireProjectile("bamboo_leaf", x, z, Math.cos(a) * 20, Math.sin(a) * 20, 1.35, 1.05, damage, a, "#3B7A62", 18, false, "realm_zone");
     }
   }
 
   spawnSteleBarrage(x: number, z: number, damage: number): void {
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
-      this.acquireProjectile("stele_blade", x, z, Math.cos(a) * 18, Math.sin(a) * 18, 1.4, 1.1, damage, a, "#B36A34", 24);
+      this.acquireProjectile("stele_blade", x, z, Math.cos(a) * 18, Math.sin(a) * 18, 1.4, 1.1, damage, a, "#B36A34", 24, false, "realm_zone");
     }
   }
 
@@ -868,6 +879,7 @@ export class DivineArtsSystem {
       triggered: true,
       damage: 0,
       color: "#6BA3C7",
+      source: "realm_zone",
     });
     cb.onShockwave(x, z, 0.025);
     horde.spawnBurst(x, 0.8, z, 18, 0.56, 0.78, 0.92, 7.2, 0.34, false);
@@ -878,11 +890,11 @@ export class DivineArtsSystem {
       if (!m || !m.active || m.dissolve > 0) continue;
       m.slowFactor = Math.max(m.slowFactor, 0.55);
       m.slowTimer = Math.max(m.slowTimer, 3.0);
-      horde.damageMonster(idx, 240, "sword", (m.x - x) * 1.4, (m.z - z) * 1.4, cb.onKill);
+      horde.damageMonster(idx, 240, "sword", (m.x - x) * 1.4, (m.z - z) * 1.4, cb.onKill, true, "realm_zone");
     }
     const boss = cb.getBossTarget();
     if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= 8.5 + boss.radius) {
-      cb.onBossDamage(280, "sword");
+      cb.onBossDamage(280, "sword", "realm_zone");
     }
     this.flushPendingRipples(horde, cb);
   }
@@ -952,7 +964,8 @@ export class DivineArtsSystem {
           0,
           0,
           k % 2 === 0 ? "#66CBC4" : "#E4C056",
-          false
+          false,
+          "unsheathe_cleave"
         );
       }
       cb.onPaintSplatter(x, z, 5.2, "rgba(25,45,46,0.45)");
@@ -965,14 +978,14 @@ export class DivineArtsSystem {
         const dz = m.z - z;
         const d = Math.hypot(dx, dz) || 1;
         if (d <= radius) {
-          horde.damageMonster(idx, baseDmg, "sword", (dx / d) * 10, (dz / d) * 10, cb.onKill);
+          horde.damageMonster(idx, baseDmg, "sword", (dx / d) * 10, (dz / d) * 10, cb.onKill, true, "unsheathe_cleave");
           if (this.fusions.has("divine_thunder_edict")) this.addThunderMark(idx, horde, cb);
         }
       }
       this.flushPendingRipples(horde, cb);
       const boss = cb.getBossTarget();
       if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= radius + boss.radius) {
-        cb.onBossDamage(baseDmg * 1.45, "sword");
+        cb.onBossDamage(baseDmg * 1.45, "sword", "unsheathe_cleave");
       }
     } else {
       this.slashArcs.push({
@@ -1010,13 +1023,13 @@ export class DivineArtsSystem {
         const d = Math.hypot(dx, dz) || 1;
         const dot = (dx / d) * dirX + (dz / d) * dirZ;
         if (d <= radius && dot > -0.15) {
-          horde.damageMonster(idx, baseDmg, "sword", (dx / d) * 8, (dz / d) * 8, cb.onKill);
+          horde.damageMonster(idx, baseDmg, "sword", (dx / d) * 8, (dz / d) * 8, cb.onKill, true, "unsheathe_cleave");
         }
       }
       this.flushPendingRipples(horde, cb);
       const boss = cb.getBossTarget();
       if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= radius + boss.radius) {
-        cb.onBossDamage(baseDmg * 1.15, "sword");
+        cb.onBossDamage(baseDmg * 1.15, "sword", "unsheathe_cleave");
       }
     }
 
@@ -1046,7 +1059,9 @@ export class DivineArtsSystem {
           65 * this.getGlobalDamageMult(player.root, player.rootLevel),
           a,
           "#2B7A78",
-          99
+          99,
+          false,
+          "cyan_lotus_song"
         );
       }
     }
@@ -1070,6 +1085,7 @@ export class DivineArtsSystem {
         school: "fire",
         burn: true,
         cap: 10,
+        source: "realm_zone",
         hitBoss: true,
       });
     }
@@ -1087,6 +1103,7 @@ export class DivineArtsSystem {
           school: "fire",
           burn: true,
           cap: 8,
+          source: "karma_lotus_fire",
           hitBoss: true,
         });
       }
@@ -1105,6 +1122,7 @@ export class DivineArtsSystem {
           school: "array",
           burn: false,
           cap: 6,
+          source: "starry_array",
           hitBoss: true,
           isStarry: true,
         });
@@ -1120,6 +1138,13 @@ export class DivineArtsSystem {
     if (m.thunderMarks >= 3) {
       m.thunderMarks = 0;
       const isDivine = this.fusions.has("divine_thunder_edict");
+      const markSource: DamageSourceId = isDivine
+        ? "divine_thunder_edict"
+        : (this.subArts.get("purple_palm_thunder") ?? 0) > 0
+          ? "purple_palm_thunder"
+          : this.mainArtId === "purple_seal"
+            ? "purple_seal"
+            : "heaven_needle";
       const dmg = isDivine ? 165 : 75;
       this.lightningBolts.push({
         x1: m.x + (Math.random() - 0.5) * 1.4,
@@ -1150,6 +1175,7 @@ export class DivineArtsSystem {
           school: "thunder",
           burn: false,
           cap: 16,
+          source: markSource,
           hitBoss: true,
         });
       }
@@ -1167,12 +1193,13 @@ export class DivineArtsSystem {
       if (!m || !m.active || m.dissolve > 0) continue;
       m.burnTimer = 3.0;
       m.burnDps = Math.max(m.burnDps, 14 + (this.subArts.get("cinnabar_talisman") ?? 1) * 5);
-      horde.damageMonster(idx, damage, "fire", (m.x - x) * 1.6, (m.z - z) * 1.6, cb.onKill);
+      m.burnSource = "cinnabar_talisman";
+      horde.damageMonster(idx, damage, "fire", (m.x - x) * 1.6, (m.z - z) * 1.6, cb.onKill, true, "cinnabar_talisman");
     }
     this.flushPendingRipples(horde, cb);
     const boss = cb.getBossTarget();
     if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= 3.8 + boss.radius) {
-      cb.onBossDamage(damage, "fire");
+      cb.onBossDamage(damage, "fire", "cinnabar_talisman");
     }
   }
 
@@ -1231,7 +1258,7 @@ export class DivineArtsSystem {
         const maxPierce = 2 + Math.floor(this.mainLevel / 2);
         for (let k = 0; k < Math.min(hitList.length, maxPierce); k++) {
           const idx = hitList[k];
-          horde.damageMonster(idx, swordDmg, "sword", s.vx * 0.14, s.vz * 0.14, cb.onKill);
+          horde.damageMonster(idx, swordDmg, "sword", s.vx * 0.14, s.vz * 0.14, cb.onKill, true, "taibai_sword");
           // Cross-slash sword glint
           const hm = horde.monsters[idx];
           if (hm && hm.active) {
@@ -1244,7 +1271,7 @@ export class DivineArtsSystem {
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - s.x, boss.z - s.z) <= boss.radius + 1.8) {
-          cb.onBossDamage(swordDmg * 1.1, "sword");
+          cb.onBossDamage(swordDmg * 1.1, "sword", "taibai_sword");
           hitSomething = true;
         }
         if (hitSomething) s.attackCooldown = 0.24 * cdMult;
@@ -1283,12 +1310,12 @@ export class DivineArtsSystem {
             m.slowFactor = Math.max(m.slowFactor, 0.25);
             m.slowTimer = Math.max(m.slowTimer, 1.2);
           }
-          horde.damageMonster(idx, dmg, "array", (dx / d) * pull, (dz / d) * pull, cb.onKill);
+          horde.damageMonster(idx, dmg, "array", (dx / d) * pull, (dz / d) * pull, cb.onKill, true, "qiankun_disc");
           cb.onMainHitAt?.(m.x, m.z);
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - player.x, boss.z - player.z) <= r + boss.radius) {
-          cb.onBossDamage(dmg * 1.15, "array");
+          cb.onBossDamage(dmg * 1.15, "array", "qiankun_disc");
         }
       }
     }
@@ -1321,7 +1348,9 @@ export class DivineArtsSystem {
             (26 + this.mainLevel * 10) * thunderMult * dmgMult,
             aim,
             "#7E67C2",
-            2
+            2,
+            false,
+            "purple_seal"
           );
         }
       }
@@ -1363,7 +1392,9 @@ export class DivineArtsSystem {
             (22 + this.mainLevel * 9) * fireMult * dmgMult,
             Math.atan2(dz, dx),
             "#E04A2A",
-            999
+            999,
+            false,
+            "fire_furnace"
           );
           cb.onMainHitAt?.(tx, tz);
         }
@@ -1392,7 +1423,9 @@ export class DivineArtsSystem {
             (32 + splitLv * 12) * dmgMult,
             a,
             "#3A9996",
-            10 + splitLv * 4
+            10 + splitLv * 4,
+            false,
+            "shadow_split"
           );
         }
       }
@@ -1431,7 +1464,8 @@ export class DivineArtsSystem {
             (36 + rainLv * 14) * dmgMult,
             2.3 + rainLv * 0.25,
             "#6FC0BA",
-            false
+            false,
+            "sword_rain"
           );
         }
       }
@@ -1460,7 +1494,8 @@ export class DivineArtsSystem {
             a,
             "#43948B",
             99,
-            false
+            false,
+            "willow_wind"
           );
         }
       }
@@ -1490,6 +1525,7 @@ export class DivineArtsSystem {
             triggered: true,
             damage: (24 + baguaLv * 11) * dmgMult,
             color: "#C59B27",
+            source: "bagua_seal",
           });
         }
       }
@@ -1508,11 +1544,11 @@ export class DivineArtsSystem {
           const idx = near[i];
           const m = horde.monsters[idx];
           const bonus = m.slowTimer > 0 && orbitLv >= 3 ? 1.4 : 1;
-          horde.damageMonster(idx, dmg * bonus, "array", (m.x - player.x) * 1.4, (m.z - player.z) * 1.4, cb.onKill);
+          horde.damageMonster(idx, dmg * bonus, "array", (m.x - player.x) * 1.4, (m.z - player.z) * 1.4, cb.onKill, true, "twin_orbit");
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - player.x, boss.z - player.z) <= r + boss.radius) {
-          cb.onBossDamage(dmg * 1.15, "array");
+          cb.onBossDamage(dmg * 1.15, "array", "twin_orbit");
         }
       }
     }
@@ -1544,6 +1580,7 @@ export class DivineArtsSystem {
           triggered: false,
           damage: (58 + qimenLv * 24) * dmgMult,
           color: "#D1A93A",
+          source: "qimen_bind",
         });
       }
     }
@@ -1558,11 +1595,11 @@ export class DivineArtsSystem {
           const idx = near[i];
           horde.monsters[idx].slowFactor = Math.max(horde.monsters[idx].slowFactor, 0.5);
           horde.monsters[idx].slowTimer = 0.6;
-          horde.damageMonster(idx, 36 * dmgMult, "array", 0, 0, cb.onKill);
+          horde.damageMonster(idx, 36 * dmgMult, "array", 0, 0, cb.onKill, true, "starry_array");
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - player.x, boss.z - player.z) <= 14 + boss.radius) {
-          cb.onBossDamage(42 * dmgMult, "array");
+          cb.onBossDamage(42 * dmgMult, "array", "starry_array");
         }
       }
     }
@@ -1606,7 +1643,8 @@ export class DivineArtsSystem {
           285 * dmgMult,
           12.5,
           "#E8C858",
-          true
+          true,
+          "ten_thousand_swords"
         );
         for (let k = 0; k < 10; k++) {
           const a = (k / 10) * Math.PI * 2 + elapsed * 0.5;
@@ -1627,7 +1665,8 @@ export class DivineArtsSystem {
             95 * dmgMult,
             4.5,
             k % 2 === 0 ? "#8CE0DA" : "#DEC058",
-            false
+            false,
+            "ten_thousand_swords"
           );
         }
         cb.onShockwave(cx, cz, 0.028);
@@ -1663,7 +1702,7 @@ export class DivineArtsSystem {
               maxLife: 0.28,
               width: 0.28,
             });
-            cb.onBossDamage(dmg * 1.15, "thunder");
+            cb.onBossDamage(dmg * 1.15, "thunder", "purple_palm_thunder");
             prevX = boss.x;
             prevY = 1.5;
             prevZ = boss.z;
@@ -1686,7 +1725,7 @@ export class DivineArtsSystem {
               maxLife: 0.28,
               width: 0.24,
             });
-            horde.damageMonster(idx, dmg, "thunder", 0, 0, cb.onKill);
+            horde.damageMonster(idx, dmg, "thunder", 0, 0, cb.onKill, true, "purple_palm_thunder");
             this.addThunderMark(idx, horde, cb);
             prevX = m.x;
             prevY = 0.9;
@@ -1738,11 +1777,11 @@ export class DivineArtsSystem {
           const strikeDmg = (55 + needleLv * 22) * thunderMult * dmgMult;
           const hit = this.querySnapshot(horde, tx, tz, rad);
           for (let i = 0; i < hit.length; i++) {
-            horde.damageMonster(hit[i], strikeDmg, "thunder", 0, 0, cb.onKill);
+            horde.damageMonster(hit[i], strikeDmg, "thunder", 0, 0, cb.onKill, true, "heaven_needle");
             if (needleLv >= 4) this.addThunderMark(hit[i], horde, cb);
           }
           if (boss.active && Math.hypot(boss.x - tx, boss.z - tz) <= rad + boss.radius) {
-            cb.onBossDamage(strikeDmg * 1.25, "thunder");
+            cb.onBossDamage(strikeDmg * 1.25, "thunder", "heaven_needle");
           }
         }
       }
@@ -1765,6 +1804,7 @@ export class DivineArtsSystem {
           triggered: true,
           damage: (22 + pondLv * 9) * thunderMult * dmgMult,
           color: "#6C56AE",
+          source: "thunder_pond",
         });
       }
     }
@@ -1783,6 +1823,7 @@ export class DivineArtsSystem {
           triggered: true,
           damage: 38 * thunderMult * dmgMult,
           color: "#8066D6",
+          source: "thunder_prison",
         });
       }
     }
@@ -1807,6 +1848,7 @@ export class DivineArtsSystem {
             school: "fire",
             burn: true,
             cap: 8,
+            source: "cinnabar_talisman",
             hitBoss: true,
           });
           placed += 1;
@@ -1850,15 +1892,16 @@ export class DivineArtsSystem {
           const dx = m.x - player.x;
           const dz = m.z - player.z;
           const d = Math.hypot(dx, dz) || 1;
-          horde.damageMonster(idx, (28 + samLv * 11) * fireMult * dmgMult, "fire", (dx / d) * 6, (dz / d) * 6, cb.onKill);
+          horde.damageMonster(idx, (28 + samLv * 11) * fireMult * dmgMult, "fire", (dx / d) * 6, (dz / d) * 6, cb.onKill, false, "samadhi_ring");
           if (samLv >= 3) {
             m.burnTimer = 2.5;
             m.burnDps = Math.max(m.burnDps, 12 + samLv * 4);
+            m.burnSource = "samadhi_ring";
           }
         }
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - player.x, boss.z - player.z) <= maxR + boss.radius) {
-          cb.onBossDamage((28 + samLv * 11) * fireMult * dmgMult * 1.1, "fire");
+          cb.onBossDamage((28 + samLv * 11) * fireMult * dmgMult * 1.1, "fire", "samadhi_ring");
         }
       }
     }
@@ -1889,7 +1932,8 @@ export class DivineArtsSystem {
             tz,
             3.6 + meteorLv * 0.4,
             (62 + meteorLv * 24) * fireMult * dmgMult,
-            meteorLv >= 3
+            meteorLv >= 3,
+            "meteor_ember"
           );
         }
       }
@@ -1898,6 +1942,19 @@ export class DivineArtsSystem {
     // 10. Tick active projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      const pSrc: DamageSourceId =
+        p.source ??
+        (p.kind === "thunder_bolt_shot"
+          ? "purple_seal"
+          : p.kind === "willow_wheel"
+            ? "willow_wind"
+            : p.kind === "lotus_blade"
+              ? "cyan_lotus_song"
+              : p.kind === "fire_orb_toss"
+                ? "fire_furnace"
+                : p.kind === "bamboo_leaf" || p.kind === "stele_blade"
+                  ? "realm_zone"
+                  : "shadow_split");
       p.life -= dt;
       if (p.kind === "willow_wheel" && !p.returning && p.life <= p.maxLife * 0.5) {
         p.returning = true;
@@ -1931,17 +1988,18 @@ export class DivineArtsSystem {
             triggered: true,
             damage: poolDmg,
             color: "#B83B2A",
+            source: pSrc,
           });
           this.spawnBloomLotus(2, p.x, 0.16, p.z, rad * 0.95, 0.45, "#E04A2A", 1.4);
           horde.spawnBurst(p.x, 0.7, p.z, 8, 0.94, 0.32, 0.18, 4.2, 0.3, false);
           cb.onPaintSplatter(p.x, p.z, rad * 0.58, "rgba(135,34,26,0.32)");
           const impactHit = this.querySnapshot(horde, p.x, p.z, rad);
           for (let k = 0; k < Math.min(impactHit.length, 16); k++) {
-            horde.damageMonster(impactHit[k], p.damage, "fire", 0, 0, cb.onKill);
+            horde.damageMonster(impactHit[k], p.damage, "fire", 0, 0, cb.onKill, false, pSrc);
           }
           const boss = cb.getBossTarget();
           if (boss.active && Math.hypot(boss.x - p.x, boss.z - p.z) <= rad + boss.radius) {
-            cb.onBossDamage(p.damage, "fire");
+            cb.onBossDamage(p.damage, "fire", pSrc);
           }
         }
         this.releaseProjectileAt(i);
@@ -1957,7 +2015,7 @@ export class DivineArtsSystem {
         const idx = hit[k];
         if (p.hitIds.has(idx)) continue;
         p.hitIds.add(idx);
-        horde.damageMonster(idx, p.damage, school, p.vx * knockMult, p.vz * knockMult, cb.onKill);
+        horde.damageMonster(idx, p.damage, school, p.vx * knockMult, p.vz * knockMult, cb.onKill, false, pSrc);
         if (p.kind === "thunder_bolt_shot") {
           this.addThunderMark(idx, horde, cb);
           if (this.mainLevel >= 3) {
@@ -1970,6 +2028,7 @@ export class DivineArtsSystem {
               school: "thunder",
               burn: false,
               cap: 6,
+              source: pSrc,
             });
           }
           cb.onMainHitAt?.(p.x, p.z);
@@ -1983,7 +2042,7 @@ export class DivineArtsSystem {
       const boss = cb.getBossTarget();
       if (p.life > 0 && boss.active && !p.hitIds.has(-99) && Math.hypot(boss.x - p.x, boss.z - p.z) <= p.radius + boss.radius) {
         p.hitIds.add(-99);
-        cb.onBossDamage(p.damage, school);
+        cb.onBossDamage(p.damage, school, pSrc);
       }
     }
 
@@ -1996,6 +2055,15 @@ export class DivineArtsSystem {
 
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const h = this.hazards[i];
+      const hSrc: DamageSourceId =
+        h.source ??
+        (h.kind === "array_pillar"
+          ? "bagua_seal"
+          : h.kind === "fire_pool"
+            ? "fire_furnace"
+            : h.kind === "thunder_pond"
+              ? "thunder_pond"
+              : "qimen_bind");
       h.timer += dt;
       if (h.timer >= h.duration) {
         if (h.kind === "qimen_pull") {
@@ -2008,6 +2076,7 @@ export class DivineArtsSystem {
             school: "array",
             burn: false,
             cap: 18,
+            source: hSrc,
             slowFactor: 0.4,
             slowDuration: 2.0,
             hitBoss: true,
@@ -2028,6 +2097,7 @@ export class DivineArtsSystem {
             school: "array",
             burn: false,
             cap: 10,
+            source: hSrc,
             slowFactor: 0.35 + baguaLv * 0.04,
             slowDuration: 0.5,
             hitBoss: true,
@@ -2043,6 +2113,7 @@ export class DivineArtsSystem {
             school: "fire",
             burn: true,
             cap: 10,
+            source: hSrc,
             hitBoss: true,
           });
         }
@@ -2056,6 +2127,7 @@ export class DivineArtsSystem {
             school: "thunder",
             burn: false,
             cap: 10,
+            source: hSrc,
             slowFactor: 0.3,
             slowDuration: 0.6,
             addThunder: true,
@@ -2095,10 +2167,11 @@ export class DivineArtsSystem {
           school: "sword",
           burn: false,
           cap: 20,
+          source: "cyan_lotus_song",
         });
         const boss = cb.getBossTarget();
         if (boss.active && Math.hypot(boss.x - lf.x, boss.z - lf.z) <= lf.radius + boss.radius) {
-          cb.onBossDamage(lf.damage * 1.1, "sword");
+          cb.onBossDamage(lf.damage * 1.1, "sword", "cyan_lotus_song");
         }
         horde.spawnBurst(lf.x, 0.6, lf.z, 5, 0.25, 0.72, 0.70, 5.2, 0.22, false);
       }
@@ -2120,6 +2193,7 @@ export class DivineArtsSystem {
             school: "sword",
             burn: false,
             cap: sw.isColossal ? 42 : 12,
+            source: sw.source ?? (sw.isColossal ? "ten_thousand_swords" : "sword_rain"),
             hitBoss: true,
           });
           this.spawnBloomLotus(
@@ -2152,6 +2226,7 @@ export class DivineArtsSystem {
       mt.age += dt;
       if (mt.age >= mt.flightDuration && !mt.impactDone) {
         mt.impactDone = true;
+        const mSrc: DamageSourceId = mt.source ?? "meteor_ember";
         horde.spawnBurst(mt.targetX, 0.75, mt.targetZ, 12, 0.96, 0.38, 0.16, 6.2, 0.38, false);
         this.spawnBloomLotus(2, mt.targetX, 0.18, mt.targetZ, mt.radius * 1.12, 0.52, "#DF4C26", 1.5);
         this.hazards.push({
@@ -2165,6 +2240,7 @@ export class DivineArtsSystem {
           triggered: true,
           damage: mt.damage * 0.26,
           color: "#B83B2A",
+          source: mSrc,
         });
         cb.onShockwave(mt.targetX, mt.targetZ, 0.018);
         cb.onPaintSplatter(mt.targetX, mt.targetZ, 2.5, "rgba(135,34,26,0.38)");
@@ -2176,6 +2252,7 @@ export class DivineArtsSystem {
           school: "fire",
           burn: true,
           cap: 14,
+          source: mSrc,
           hitBoss: true,
         });
         if (mt.detonateTalismans) {

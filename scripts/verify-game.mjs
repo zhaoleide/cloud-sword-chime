@@ -107,10 +107,11 @@ async function launchBrowser() {
 }
 
 async function main() {
+  const viteBin = path.join(ROOT, "node_modules", "vite", "bin", "vite.js");
   const server = spawn(
-    "npx",
-    ["vite", "preview", "--port", String(PORT), "--host", "127.0.0.1", "--strictPort"],
-    { cwd: ROOT, stdio: "pipe" }
+    process.execPath,
+    [viteBin, "preview", "--port", String(PORT), "--host", "127.0.0.1", "--strictPort"],
+    { cwd: ROOT, stdio: "ignore" }
   );
 
   const errors = [];
@@ -396,6 +397,18 @@ async function main() {
 
     await page.evaluate(() => window.__cloudSwordDebug.maxFusionPair("ten_thousand_swords"));
     await page.evaluate(() => window.advanceTime?.(60));
+    // v3.1: Verify 7-slot HUD skill dock + unblurred Bamboo loadout bar + SVG icons on all 3 choices
+    const dockSlots = await page.locator(".hud-skill-dock .skill-slot").count();
+    const dockSvgs = await page.locator(".hud-skill-dock svg.skill-seal-svg").count();
+    assert(dockSlots === 7, `Expected 7 .hud-skill-dock slots, got ${dockSlots}`);
+    assert(dockSvgs >= 5, `Expected >=5 SVG icons in .hud-skill-dock, got ${dockSvgs}`);
+    assert(await page.locator(".bamboo-loadout-bar").isVisible(), ".bamboo-loadout-bar not visible on levelup");
+    const bambooLoadoutSlots = await page.locator(".bamboo-loadout-bar .bamboo-slot").count();
+    const bambooCards = await page.locator(".bamboo-card").count();
+    const bambooCardSvgs = await page.locator(".bamboo-card svg.skill-seal-svg").count();
+    assert(bambooLoadoutSlots === 7, `Expected 7 .bamboo-loadout-bar slots, got ${bambooLoadoutSlots}`);
+    assert(bambooCards === 3 && bambooCardSvgs === 3, `Expected 3 cards with 3 SVG icons, got cards=${bambooCards} svgs=${bambooCardSvgs}`);
+    await page.screenshot({ path: path.join(OUT_DIR, "23-levelup-icons-loadout.png") });
     await page.click('[data-choice-index="0"]');
     await page.evaluate(() => {
       window.__cloudSwordDebug.jumpStage("dragon");
@@ -505,18 +518,66 @@ async function main() {
       `Expected player clamped near 137.5, got (${sMapClamp.player.x}, ${sMapClamp.player.z})`
     );
 
-    // Jump back into dragon finale so Victory/Defeat check proceeds identically
+    // Jump back into dragon finale with real multi-skill combat for Pause Scroll & Verdict Breakdown checks
     await page.evaluate(() => {
       window.__cloudSwordDebug.start();
+      window.__cloudSwordDebug.setPlayerHp(999);
+      window.__cloudSwordDebug.giveCloseRangeBuild();
       window.__cloudSwordDebug.jumpStage("dragon");
+      window.__cloudSwordDebug.spawnHorde(55);
+      window.__cloudSwordDebug.grantFullIntent();
+      window.__cloudSwordDebug.setKey("KeyD", true);
+      window.__cloudSwordDebug.setKey("Space", true);
     });
-    await page.evaluate(() => window.advanceTime?.(120));
+    for (let k = 0; k < 6; k++) {
+      await page.evaluate(() => window.advanceTime?.(160));
+      const st = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+      if (st.mode === "levelup" || st.mode === "encounter") {
+        await page.keyboard.press("Digit1");
+        await page.evaluate(() => window.advanceTime?.(25));
+      }
+    }
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.setKey("KeyD", false);
+      window.__cloudSwordDebug.setKey("Space", false);
+    });
+    let sPrePause = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    for (let k = 0; k < 10 && sPrePause.mode !== "playing"; k++) {
+      await page.keyboard.press("Digit1");
+      await page.evaluate(() => window.advanceTime?.(20));
+      sPrePause = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    }
+    assert(sPrePause.mode === "playing", `Expected playing before pause, got ${sPrePause.mode}`);
+    assert(sPrePause.totalDamageDealt > 0, `Expected totalDamageDealt > 0, got ${sPrePause.totalDamageDealt}`);
+    assert(sPrePause.skillStatsCount >= 2, `Expected skillStatsCount >= 2, got ${sPrePause.skillStatsCount}`);
 
-    // Victory & Defeat + Calamity unlock check
+    // v3.1: Pause Scroll Modal (禅歇观心 · 道途总览)
+    await page.keyboard.press("KeyP");
+    await page.waitForTimeout(100);
+    const sPaused = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sPaused.mode === "paused", `Expected paused after KeyP, got ${sPaused.mode}`);
+    assert(await page.locator(".pause-scroll").isVisible(), ".pause-scroll not visible when paused");
+    const pauseRows = await page.locator(".pause-scroll .pause-slot-row").count();
+    const pauseStats = await page.locator(".pause-scroll .skill-stat-row").count();
+    const pauseSvgs = await page.locator(".pause-scroll svg.skill-seal-svg").count();
+    assert(pauseRows >= 7, `Expected >=7 .pause-slot-row, got ${pauseRows}`);
+    assert(pauseStats >= 2, `Expected >=2 .skill-stat-row in pause scroll, got ${pauseStats}`);
+    assert(pauseSvgs >= 6, `Expected >=6 SVG icons in pause scroll, got ${pauseSvgs}`);
+    await page.screenshot({ path: path.join(OUT_DIR, "24-pause-scroll-stats.png") });
+    await page.click("[data-pause-resume]");
+    await page.waitForTimeout(60);
+    const sResumed = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sResumed.mode === "playing", `Expected playing after resume, got ${sResumed.mode}`);
+
+    // Victory & Defeat + Verdict Scroll breakdown check
     await page.evaluate(() => window.__cloudSwordDebug.damageBossToZero());
     await page.evaluate(() => window.advanceTime?.(200));
     const sWin = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(sWin.mode === "victory", `Expected victory, got ${sWin.mode}`);
+    const verdictStats = await page.locator(".verdict-scroll .skill-stat-row").count();
+    const verdictSvgs = await page.locator(".verdict-scroll svg.skill-seal-svg").count();
+    assert(verdictStats >= 2, `Expected >=2 .skill-stat-row in verdict scroll, got ${verdictStats}`);
+    assert(verdictSvgs >= 2, `Expected >=2 SVG icons in verdict scroll, got ${verdictSvgs}`);
     await page.screenshot({ path: path.join(OUT_DIR, "08-verdict-scroll-v2.png") });
 
     await page.click("[data-retry]");
@@ -631,9 +692,14 @@ async function main() {
       verifiedMaps.push({ id: m.id, world: st.world, groundStyle: st.groundStyle, rimStyle: st.rimStyle, boss: st.tribulation.bossKind });
     }
 
-    // Return to Cave Abode menu and capture the new 4-world selector with live Divine Star Altar 3D preview
+    // Return to Cave Abode menu: verify Records MVP skill icons, then capture 4-world selector
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(350);
+    await page.click('[data-tab="records"]');
+    await page.waitForTimeout(100);
+    const recordMvpSvgs = await page.locator(".record-mvp-chip svg.skill-seal-svg").count();
+    assert(recordMvpSvgs >= 1, `Expected >=1 SVG icon in Cave Abode records MVP chips, got ${recordMvpSvgs}`);
+    await page.click('[data-tab="stages"]');
     await page.click('[data-world-tab="divine"]');
     await page.evaluate(() => window.advanceTime?.(1600));
     await page.waitForTimeout(180);
@@ -642,7 +708,7 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "3.0-four-worlds",
+      version: "3.1-icons-stats-vfx-clarity",
       unlockedStagesCount: s0.unlockedStagesCount,
       verifiedMaps,
       hitStreaksOnCleave: sHit.hitStreaksActive,
@@ -653,6 +719,11 @@ async function main() {
       bossesVerified: ["primordial_dragon", "bamboo_spirit", "sword_colossus", "frost_serpent"],
       newBestiaryVerified: sBestiary.archetypes,
       vfxStats,
+      v31Telemetry: {
+        totalDamageDealt: sPrePause.totalDamageDealt,
+        skillStatsCount: sPrePause.skillStatsCount,
+        recordMvpSvgs,
+      },
       expandedMap: {
         arenaRadius: sMap0.arenaRadius,
         initialZones: sMap0.zones.length,
@@ -669,7 +740,7 @@ async function main() {
     console.log(JSON.stringify(report, null, 2));
   } finally {
     if (browser) await browser.close();
-    server.kill("SIGTERM");
+    server.kill("SIGKILL");
   }
 }
 

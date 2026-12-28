@@ -1,5 +1,7 @@
+import { ARTS_DATA } from "../data/artsData";
 import { getArenaRadiusAtAngle } from "../data/stagesData";
 import type { HudSnapshot } from "../types";
+import { renderSkillIcon } from "./skillIcons";
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -26,6 +28,7 @@ export class HudOverlay {
   private readonly bossName: HTMLDivElement;
   private readonly bossFill: HTMLDivElement;
   private readonly noticeEl: HTMLDivElement;
+  private readonly skillDock: HTMLDivElement;
   private readonly artsRow: HTMLDivElement;
   private readonly fusionsRow: HTMLDivElement;
   private readonly stateHint: HTMLDivElement;
@@ -33,6 +36,8 @@ export class HudOverlay {
   private readonly compassCanvas: HTMLCanvasElement;
   private readonly compassCtx: CanvasRenderingContext2D;
   private readonly compassTag: HTMLDivElement;
+  private lastDockSig = "";
+  private currentMode: HudSnapshot["mode"] = "menu";
 
   constructor(onToggleMute: () => void, onTogglePause: () => void) {
     this.onToggleMute = onToggleMute;
@@ -74,9 +79,9 @@ export class HudOverlay {
 
       <div class="notice-toast" data-notice style="display:none"></div>
 
-      <div class="hud-bottom-left">
-        <div class="arts-row" data-arts></div>
-        <div class="arts-row" data-fusions></div>
+      <div class="hud-bottom-left hud-skill-dock pointer-on" data-skill-dock title="点击查看道途详情与实时战绩 (P)">
+        <div class="arts-row dock-fusions" data-fusions></div>
+        <div class="dock-slots" data-arts></div>
       </div>
 
       <div class="hud-bottom-right" data-hint>
@@ -97,6 +102,7 @@ export class HudOverlay {
     this.bossName = this.root.querySelector("[data-boss-name]")!;
     this.bossFill = this.root.querySelector("[data-boss-fill]")!;
     this.noticeEl = this.root.querySelector("[data-notice]")!;
+    this.skillDock = this.root.querySelector("[data-skill-dock]")!;
     this.artsRow = this.root.querySelector("[data-arts]")!;
     this.fusionsRow = this.root.querySelector("[data-fusions]")!;
     this.stateHint = this.root.querySelector("[data-hint]")!;
@@ -107,9 +113,39 @@ export class HudOverlay {
 
     this.muteBtn.addEventListener("click", () => this.onToggleMute());
     this.pauseBtn.addEventListener("click", () => this.onTogglePause());
+    this.skillDock.addEventListener("click", () => {
+      if (this.currentMode === "playing") {
+        this.onTogglePause();
+      }
+    });
+  }
+
+  private renderDockSlot(
+    item: HudSnapshot["mainArt"] | null,
+    slotKind: "main" | "sub" | "passive"
+  ): string {
+    const emptyLabel = slotKind === "sub" ? "辅" : slotKind === "passive" ? "心" : "主";
+    if (!item) {
+      return `<div class="skill-slot is-empty" data-slot-kind="${slotKind}"><span>${emptyLabel}</span></div>`;
+    }
+    const isMax = item.level >= item.maxLevel;
+    const def = ARTS_DATA[item.id];
+    const tip = `${item.name} Lv.${item.level}/${item.maxLevel} — ${item.levelNote || def?.summary || item.summary}`;
+    const pips = Array.from({ length: item.maxLevel }, (_, idx) =>
+      `<i class="slot-pip${idx < item.level ? " on" : ""}${isMax ? " gold" : ""}"></i>`
+    ).join("");
+    return `
+      <div class="skill-slot is-filled${isMax ? " is-max" : ""}" data-slot-kind="${slotKind}" data-skill-id="${item.id}" style="--scol:${item.color}" title="${tip.replace(/"/g, "&quot;")}">
+        ${renderSkillIcon(item.id, { size: 28, color: item.color, golden: isMax })}
+        <span class="slot-name">${item.name.slice(0, 2)}</span>
+        <span class="slot-pips">${pips}</span>
+        <span class="slot-lv">${isMax ? "满" : item.level}</span>
+      </div>
+    `;
   }
 
   render(snap: HudSnapshot): void {
+    this.currentMode = snap.mode;
     const visible =
       snap.mode === "playing" ||
       snap.mode === "levelup" ||
@@ -158,17 +194,31 @@ export class HudOverlay {
       this.noticeEl.style.display = "none";
     }
 
-    const items = [snap.mainArt, ...snap.subArts, ...snap.passives];
-    this.artsRow.innerHTML = items
-      .map(
-        (it) =>
-          `<div class="art-seal"><span class="art-dot" style="background:${it.color}"></span><span>${it.name} ${it.level}/${it.maxLevel}</span></div>`
-      )
-      .join("");
+    const dockSig = [
+      `${snap.mainArt.id}:${snap.mainArt.level}`,
+      snap.subArts.map((a) => `${a.id}:${a.level}`).join(","),
+      snap.passives.map((a) => `${a.id}:${a.level}`).join(","),
+      snap.fusions.map((f) => f.id).join(","),
+    ].join("|");
+    if (dockSig !== this.lastDockSig) {
+      this.lastDockSig = dockSig;
+      this.fusionsRow.innerHTML = snap.fusions
+        .map(
+          (f) =>
+            `<div class="fusion-badge" style="border-color:${f.color}" title="${f.description.replace(/"/g, "&quot;")}">${renderSkillIcon(f.id, { size: 18, color: f.color, golden: true })}<span>合道 · 《${f.name}》</span></div>`
+        )
+        .join("");
 
-    this.fusionsRow.innerHTML = snap.fusions
-      .map((f) => `<div class="fusion-badge" style="border-color:${f.color}">合道 · 《${f.name}》</div>`)
-      .join("");
+      const subSlots = [0, 1, 2].map((i) => this.renderDockSlot(snap.subArts[i] ?? null, "sub")).join("");
+      const passiveSlots = [0, 1, 2].map((i) => this.renderDockSlot(snap.passives[i] ?? null, "passive")).join("");
+      this.artsRow.innerHTML = `
+        ${this.renderDockSlot(snap.mainArt, "main")}
+        <span class="dock-sep"></span>
+        ${subSlots}
+        <span class="dock-sep"></span>
+        ${passiveSlots}
+      `;
+    }
 
     if (snap.mode === "paused") {
       this.stateHint.textContent = "已入禅歇 · 按 P 或点击「续」继续";
@@ -225,7 +275,6 @@ export class HudOverlay {
 
     ctx.clearRect(0, 0, size, size);
 
-    // 1. Shaped parchment/obsidian/jade/starfield compass body matching exact realm rimStyle
     ctx.save();
     const bg = ctx.createRadialGradient(cx, cy, 8, cx, cy, maxR);
     bg.addColorStop(0, palette.bg0);
@@ -234,12 +283,10 @@ export class HudOverlay {
     this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR);
     ctx.fill();
 
-    // Clip interior markers inside shaped double rim
     ctx.save();
     this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR - 2.5);
     ctx.clip();
 
-    // 2. Subtle spokes & concentric rings
     ctx.strokeStyle = palette.spoke;
     ctx.lineWidth = 1.3;
     const spokes = c.rimStyle === 3 ? 4 : 8;
@@ -262,11 +309,9 @@ export class HudOverlay {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 4. Player compass coordinates
     const px = cx + c.playerX * scale;
     const pz = cy + c.playerZ * scale;
 
-    // 5. Stage zones & golden encounter shrines (with dashed gold guide line)
     let hasShrine = false;
     const pulse = 0.5 + 0.5 * Math.sin(c.elapsed * 5.2);
     for (const z of c.zones) {
@@ -311,7 +356,6 @@ export class HudOverlay {
       }
     }
 
-    // 6. Pulsing cinnabar Boss mark
     if (c.boss) {
       const bx = cx + c.boss.x * scale;
       const bz = cy + c.boss.z * scale;
@@ -330,7 +374,6 @@ export class HudOverlay {
       ctx.stroke();
     }
 
-    // 7. Player directional jade arrow (high-contrast double stroke)
     const yaw = Math.atan2(c.facingZ, c.facingX);
     ctx.save();
     ctx.translate(px, pz);
@@ -351,9 +394,8 @@ export class HudOverlay {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-    ctx.restore(); // end interior clip
+    ctx.restore();
 
-    // 3. Shaped double rim + North glyph
     ctx.strokeStyle = palette.rimOuter;
     ctx.lineWidth = 2.6;
     this.traceRimPath(ctx, cx, cy, c.rimStyle, maxR);
@@ -371,7 +413,6 @@ export class HudOverlay {
     ctx.fillText("北", cx, cy - maxR + 20);
     ctx.restore();
 
-    // 8. Map name + zone subtitle tag
     const dist = Math.hypot(c.playerX, c.playerZ);
     const zoneLabel = dist < 26 ? "内坛" : dist < 92 ? "中域" : "外崖";
     this.compassTag.textContent = hasShrine ? `${c.stageName} · 奇遇显现` : `${c.stageName} · ${zoneLabel}`;

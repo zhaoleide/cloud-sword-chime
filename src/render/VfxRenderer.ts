@@ -325,7 +325,7 @@ export class VfxRenderer {
       fragmentShader: TAIJI_FRAG,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     this.taijiUpper = new THREE.Mesh(tGeo.clone(), this.taijiUpperMat);
     this.taijiUpper.position.y = 0.24;
@@ -542,7 +542,7 @@ export class VfxRenderer {
         transparent: true,
         side: THREE.DoubleSide,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.NormalBlending,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.visible = false;

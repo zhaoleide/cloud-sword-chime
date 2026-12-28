@@ -1,7 +1,7 @@
 import { SpatialGrid } from "../core/SpatialGrid";
 import { ARENA_RADIUS } from "../data/realmsData";
 import { getArenaRadiusAtAngle } from "../data/stagesData";
-import type { HitStreakVfx, MonsterKind, MonsterSlot, ParticleSlot, SchoolId, SpiritOrb } from "../types";
+import type { DamageSourceId, HitStreakVfx, MonsterKind, MonsterSlot, ParticleSlot, SchoolId, SpiritOrb } from "../types";
 
 export const MAX_MONSTERS = 1600;
 export const MAX_ORBS = 900;
@@ -35,6 +35,7 @@ export class HordeManager {
   totalKills = 0;
   stageRimStyle: 0 | 1 | 2 | 3 = 0;
   onHitFeedback?: (school: SchoolId, isHeavy: boolean, isCounter: boolean) => void;
+  onDamageRecorded?: (source: DamageSourceId, dealtDamage: number, killed: boolean, isCounter: boolean) => void;
   onEnemyShoot?: (x: number, z: number, angle: number, speed: number, damage: number, color: string) => void;
 
   private searchCursor = 0;
@@ -80,6 +81,7 @@ export class HordeManager {
         thunderDecay: 0,
         burnTimer: 0,
         burnDps: 0,
+        burnSource: "fire_furnace",
         slowFactor: 0,
         slowTimer: 0,
         talismanTimer: 0,
@@ -192,6 +194,7 @@ export class HordeManager {
     m.thunderDecay = 0;
     m.burnTimer = 0;
     m.burnDps = 0;
+    m.burnSource = "fire_furnace";
     m.slowFactor = 0;
     m.slowTimer = 0;
     m.talismanTimer = 0;
@@ -421,7 +424,8 @@ export class HordeManager {
     knockX: number,
     knockZ: number,
     onKill: (payload: KillCallbackPayload) => void,
-    triggerFlash = true
+    triggerFlash = true,
+    source: DamageSourceId = "unsheathe_cleave"
   ): boolean {
     const m = this.monsters[index];
     if (!m || !m.active || m.dissolve > 0) return false;
@@ -515,9 +519,12 @@ export class HordeManager {
       this.onHitFeedback?.(school, isHeavy, isCounter);
     }
 
+    const dealt = Math.max(0, Math.min(m.hp, finalAmount));
+    const killed = m.hp - finalAmount <= 0;
+    this.onDamageRecorded?.(source, dealt, killed, isCounter);
     m.hp -= finalAmount;
 
-    if (m.hp <= 0) {
+    if (killed) {
       const [r, g, b] = SCHOOL_RGB[school];
       m.hp = 0;
       m.dissolve = 0.01;
@@ -553,7 +560,7 @@ export class HordeManager {
       const dx = m.x - x;
       const dz = m.z - z;
       if (dx * dx + dz * dz <= rSq) {
-        this.damageMonster(i, 99999, "sword", dx * 2, dz * 2, onKill);
+        this.damageMonster(i, 99999, "sword", dx * 2, dz * 2, onKill, true, "realm_zone");
       }
     }
   }
@@ -643,7 +650,7 @@ export class HordeManager {
       }
       if (m.burnTimer > 0) {
         m.burnTimer -= dt;
-        this.damageMonster(i, m.burnDps * dt, "fire", 0, 0, onKill, false);
+        this.damageMonster(i, m.burnDps * dt, "fire", 0, 0, onKill, false, m.burnSource ?? "fire_furnace");
         if (m.dissolve > 0) continue;
       }
       if (m.talismanTimer > 0) {

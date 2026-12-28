@@ -57,6 +57,12 @@ export class PlayerController {
   root: RootId = "sword_mind";
   rootLevel = 1;
 
+  damageTakenTotal = 0;
+  healedTotal = 0;
+  cleaveCount = 0;
+  fullCleaveCount = 0;
+  meditateTime = 0;
+
   reset(root: RootId, rootLevel: number): void {
     this.x = 0;
     this.z = 0;
@@ -90,6 +96,12 @@ export class PlayerController {
     this.chaosLawBonus = false;
     this.onCrossCauseway = false;
     this.cleaveFlashTimer = 0;
+
+    this.damageTakenTotal = 0;
+    this.healedTotal = 0;
+    this.cleaveCount = 0;
+    this.fullCleaveCount = 0;
+    this.meditateTime = 0;
   }
 
   applyMaxHpBonus(targetMaxHp: number): void {
@@ -147,13 +159,16 @@ export class PlayerController {
     const dr = this.getDamageReduction(qiankunLevel);
     const actual = Math.max(1, amount * (1 - dr));
     this.hp = Math.max(0, this.hp - actual);
+    this.damageTakenTotal += actual;
     this.invulnTimer = 0.55;
     this.hitFlash = 1.0;
     return true;
   }
 
   heal(amount: number): void {
+    const prev = this.hp;
     this.hp = Math.min(this.maxHp, this.hp + amount);
+    this.healedTotal += Math.max(0, this.hp - prev);
   }
 
   grantFullIntent(): boolean {
@@ -260,6 +275,7 @@ export class PlayerController {
 
       if (this.stillTimer >= stillThreshold) {
         this.state = "meditating";
+        this.meditateTime += dt;
         const prevIntent = this.swordIntent;
         this.swordIntent = Math.min(
           1.0,
@@ -295,6 +311,8 @@ export class PlayerController {
   private consumeIntentCleave(breathHarmonyLevel = 0): CleaveEvent {
     const spent = this.swordIntent;
     const isFull = spent >= 0.99;
+    this.cleaveCount += 1;
+    if (isFull) this.fullCleaveCount += 1;
     const refund = breathHarmonyLevel > 0 ? Math.min(0.26, 0.1 + (breathHarmonyLevel - 1) * 0.04) : 0;
     this.swordIntent = refund;
     this.intentFullSignaled = false;
