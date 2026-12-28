@@ -823,7 +823,7 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "3.3-character-evolution-and-vfx",
+      version: "3.4-bespoke-immortal-forms-and-vfx",
       unlockedStagesCount: s0.unlockedStagesCount,
       verifiedMaps,
       hitStreaksOnCleave: sHit.hitStreaksActive,
