@@ -1,5 +1,5 @@
 {
-  "install": "npm ci && (npx playwright install --with-deps chromium || npx playwright install chromium)",
+  "install": "npm ci --replace-registry-host=always && (command -v google-chrome-stable >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive npx playwright install --with-deps chromium || npx playwright install chromium)",
   "terminals": [
     {
       "name": "云深剑鸣 Dev",
