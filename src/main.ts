@@ -47,6 +47,7 @@ declare global {
       resetMeridians: () => number;
       rerollChoices: () => boolean;
       triggerPlayerHit: (damage: number) => void;
+      setPlayerLevel: (level: number, triggerBurst?: boolean) => void;
     };
   }
 }
@@ -293,6 +294,7 @@ async function bootstrap(): Promise<void> {
     resetMeridians: () => engine.resetMeridians(),
     rerollChoices: () => engine.rerollChoices(),
     triggerPlayerHit: (damage) => engine.debugTriggerPlayerHit(damage),
+    setPlayerLevel: (level, triggerBurst = true) => engine.debugSetPlayerLevel(level, triggerBurst),
   };
 }
 

@@ -1,6 +1,6 @@
-import { computeCultivationBonuses } from "../data/artsData";
+import { computeCultivationBonuses, IMMORTAL_FORM_NAMES } from "../data/artsData";
 import { clampPointToStage } from "../data/stagesData";
-import type { CultivationBonuses, PlayerActionState, RootId } from "../types";
+import type { CultivationBonuses, ImmortalFormTier, PlayerActionState, RootId } from "../types";
 
 export interface InputSnapshot {
   moveX: number;
@@ -58,6 +58,11 @@ export class PlayerController {
   root: RootId = "sword_mind";
   rootLevel = 1;
   cultivation: CultivationBonuses = computeCultivationBonuses();
+  formTier: ImmortalFormTier = 0;
+  formName: string = IMMORTAL_FORM_NAMES[0];
+  formTierSmooth = 0;
+  schoolAuraHex = "#2B7A78";
+  levelUpBurst = 0;
 
   damageTakenTotal = 0;
   healedTotal = 0;
@@ -76,6 +81,12 @@ export class PlayerController {
     this.root = root;
     this.rootLevel = rootLevel;
     this.cultivation = cultivation;
+    const startTier: ImmortalFormTier =
+      cultivation.totalRanks >= 34 ? 2 : cultivation.totalRanks >= 12 ? 1 : 0;
+    this.formTier = startTier;
+    this.formName = IMMORTAL_FORM_NAMES[startTier];
+    this.formTierSmooth = startTier;
+    this.levelUpBurst = 0;
 
     const bonusHp =
       (root === "mountain_still" ? rootLevel * 12 : root === "green_dao" ? rootLevel * 16 : 0) +

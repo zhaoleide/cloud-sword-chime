@@ -698,6 +698,57 @@ async function main() {
       verifiedMaps.push({ id: m.id, world: st.world, groundStyle: st.groundStyle, rimStyle: st.rimStyle, boss: st.tribulation.bossKind });
     }
 
+    // ====== 7b. v3.3 Character Form Evolution & Level-Up Ascension VFX ======
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.selectStage("terrace");
+      window.__cloudSwordDebug.selectMainArt("taibai_sword");
+      window.__cloudSwordDebug.start();
+      window.__cloudSwordDebug.setPlayerHp(999);
+    });
+    await page.evaluate(() => window.advanceTime?.(160));
+    const sForm0 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sForm0.player.formTier === 0, `Expected formTier 0 on clean terrace start, got ${sForm0.player.formTier}`);
+    assert(sForm0.player.formName === "素衣剑客", `Expected 素衣剑客, got ${sForm0.player.formName}`);
+
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerLevel(3, true));
+    await page.evaluate(() => window.advanceTime?.(120));
+    const sForm1 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sForm1.player.formTier === 1, `Expected formTier 1 at level 3, got ${sForm1.player.formTier}`);
+    assert(sForm1.player.formName === "青玉流风", `Expected 青玉流风, got ${sForm1.player.formName}`);
+    assert(sForm1.player.levelUpBurst > 0.5, `Expected levelUpBurst > 0.5 on tier 1 burst, got ${sForm1.player.levelUpBurst}`);
+
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.spawnHorde(18);
+      window.__cloudSwordDebug.setPlayerLevel(7, false);
+    });
+    await page.evaluate(() => window.advanceTime?.(260));
+    const sForm2 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sForm2.player.formTier === 2, `Expected formTier 2 at level 7, got ${sForm2.player.formTier}`);
+    assert(sForm2.player.formName === "金丹法环", `Expected 金丹法环, got ${sForm2.player.formName}`);
+    await page.screenshot({ path: path.join(OUT_DIR, "26-player-form-tier2-core.png") });
+
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerLevel(11, false));
+    await page.evaluate(() => window.advanceTime?.(160));
+    const sForm3 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sForm3.player.formTier === 3, `Expected formTier 3 at level 11, got ${sForm3.player.formTier}`);
+    assert(sForm3.player.formName === "元婴羽化", `Expected 元婴羽化, got ${sForm3.player.formName}`);
+
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.selectStage("star_altar");
+      window.__cloudSwordDebug.selectMainArt("purple_seal");
+      window.__cloudSwordDebug.start();
+      window.__cloudSwordDebug.setPlayerHp(999);
+      window.__cloudSwordDebug.setPlayerPos(0, -14);
+      window.__cloudSwordDebug.spawnHorde(24);
+      window.__cloudSwordDebug.setPlayerLevel(15, true);
+    });
+    await page.evaluate(() => window.advanceTime?.(180));
+    const sForm4 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sForm4.player.formTier === 4, `Expected formTier 4 at level 15, got ${sForm4.player.formTier}`);
+    assert(sForm4.player.formName === "化神谪仙", `Expected 化神谪仙, got ${sForm4.player.formName}`);
+    assert(sForm4.player.levelUpBurst > 0.4, `Expected levelUpBurst > 0.4 on tier 4 burst, got ${sForm4.player.levelUpBurst}`);
+    await page.screenshot({ path: path.join(OUT_DIR, "27-player-form-tier4-ascended-burst.png") });
+
     // Return to Cave Abode menu: verify v3.2 Cultivation system, Records MVP skill icons, then capture 4-world selector
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(350);
@@ -772,7 +823,7 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "3.2-cultivation-and-balance",
+      version: "3.3-character-evolution-and-vfx",
       unlockedStagesCount: s0.unlockedStagesCount,
       verifiedMaps,
       hitStreaksOnCleave: sHit.hitStreaksActive,
@@ -795,6 +846,13 @@ async function main() {
         startMaxHp: sCultRun.player.maxHp,
         revivedHp: Math.round(sAfterRevive.player.hp),
         resetRank: sAfterReset.cultivationRank,
+      },
+      v33Evolution: {
+        tier0: { tier: sForm0.player.formTier, name: sForm0.player.formName },
+        tier1: { tier: sForm1.player.formTier, name: sForm1.player.formName, burst: sForm1.player.levelUpBurst },
+        tier2: { tier: sForm2.player.formTier, name: sForm2.player.formName },
+        tier3: { tier: sForm3.player.formTier, name: sForm3.player.formName },
+        tier4: { tier: sForm4.player.formTier, name: sForm4.player.formName, burst: sForm4.player.levelUpBurst },
       },
       expandedMap: {
         arenaRadius: sMap0.arenaRadius,

@@ -106,6 +106,8 @@ export type MeridianId =
   | "meridian_reroll"
   | "meridian_nirvana";
 
+export type ImmortalFormTier = 0 | 1 | 2 | 3 | 4;
+
 export type PlayerActionState = "idle" | "moving" | "meditating" | "dashing" | "cleaving";
 
 export type MonsterKind =
@@ -697,6 +699,8 @@ export interface HudSnapshot {
   revivesLeft: number;
   cultivationTitle: string;
   cultivationRank: number;
+  formTier: ImmortalFormTier;
+  formName: string;
   latestVerdict: VerdictRecord | null;
   compass: {
     realmId: RealmId;
@@ -748,6 +752,9 @@ export interface DebugGameState {
     windBuffTimer: number;
     root: RootId;
     level: number;
+    formTier: ImmortalFormTier;
+    formName: string;
+    levelUpBurst: number;
   };
   activeMonsters: number;
   hitStreaksActive: number;

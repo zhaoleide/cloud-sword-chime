@@ -461,13 +461,14 @@ export const IMMORTAL_VERT = /* glsl */ `
 uniform float uTime;
 uniform float uMoveAmt;
 uniform float uBossRecoilX;
+uniform float uFormTier;
 varying vec2 vUv;
 void main() {
   vUv = uv;
   vec3 pos = position;
   // Subtle billowing robe sway stronger near upper/outer edges while feet stay anchored at y=0
   float swayMask = smoothstep(0.08, 0.9, vUv.y);
-  pos.x += sin(uTime * 2.6 + vUv.y * 4.5) * (0.045 + uMoveAmt * 0.08) * swayMask;
+  pos.x += sin(uTime * 2.6 + vUv.y * 4.5) * (0.045 + uMoveAmt * 0.08 + uFormTier * 0.008) * swayMask;
   pos.x += uBossRecoilX * swayMask * 0.14;
   pos.z += cos(uTime * 2.1 + vUv.x * 3.0) * 0.03 * swayMask;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -476,29 +477,131 @@ void main() {
 
 export const IMMORTAL_FRAG = /* glsl */ `
 uniform sampler2D uMap;
+uniform float uTime;
 uniform float uHitFlash;
 uniform float uMeditate;
 uniform vec3 uAuraColor;
 uniform vec3 uEnvTint;
 uniform float uEnvMix;
 uniform float uDemonSilhouette;
+uniform float uFormTier;
+uniform vec3 uSchoolColor;
+uniform float uLevelBurst;
+uniform float uSwordIntent;
 varying vec2 vUv;
+${NOISE_GLSL}
 void main() {
-  vec4 tex = texture2D(uMap, vUv);
-  if (tex.a < 0.02) discard;
-  vec3 col = mix(tex.rgb, tex.rgb * uEnvTint, uEnvMix);
-  if (uDemonSilhouette > 0.01) {
-    // Heart-sword demon / inner demon rendered as a dark-ink shadow phantom with muted indigo rim
-    float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 shadowCol = mix(vec3(0.06, 0.05, 0.09), vec3(0.28, 0.24, 0.36), lum * 0.55);
-    col = mix(col, shadowCol, uDemonSilhouette);
+  // Fast path: keep all 14 Bosses and un-evolved Tier-0 idle sprite 100% identical
+  if (uFormTier < 0.01 && uLevelBurst < 0.01) {
+    vec4 tex = texture2D(uMap, vUv);
+    if (tex.a < 0.02) discard;
+    vec3 col = mix(tex.rgb, tex.rgb * uEnvTint, uEnvMix);
+    if (uDemonSilhouette > 0.01) {
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 shadowCol = mix(vec3(0.06, 0.05, 0.09), vec3(0.28, 0.24, 0.36), lum * 0.55);
+      col = mix(col, shadowCol, uDemonSilhouette);
+    }
+    float edge = (1.0 - smoothstep(0.08, 0.55, tex.a)) * uMeditate;
+    col = mix(col, uAuraColor * 1.02, edge * 0.45);
+    col = mix(col, col * vec3(1.26, 0.86, 0.78) + vec3(0.10, 0.03, 0.02), uHitFlash * 0.6);
+    gl_FragColor = vec4(min(col, vec3(1.06)), tex.a);
+    return;
   }
-  // Subtle jade meditation rim luminance (kept restrained to avoid Bloom whiteout)
-  float edge = (1.0 - smoothstep(0.08, 0.55, tex.a)) * uMeditate;
-  col = mix(col, uAuraColor * 1.02, edge * 0.45);
+
+  vec4 tex = texture2D(uMap, vUv);
+  float rIn = 0.011 + 0.003 * uFormTier + 0.006 * uLevelBurst;
+  float rOut = rIn * 1.75;
+  float aN = texture2D(uMap, clamp(vUv + vec2(0.0, rIn), 0.0, 1.0)).a;
+  float aS = texture2D(uMap, clamp(vUv - vec2(0.0, rIn), 0.0, 1.0)).a;
+  float aE = texture2D(uMap, clamp(vUv + vec2(rIn, 0.0), 0.0, 1.0)).a;
+  float aW = texture2D(uMap, clamp(vUv - vec2(rIn, 0.0), 0.0, 1.0)).a;
+  float nearA = max(max(aN, aS), max(aE, aW));
+
+  float d1 = texture2D(uMap, clamp(vUv + vec2(rOut, rOut) * 0.72, 0.0, 1.0)).a;
+  float d2 = texture2D(uMap, clamp(vUv + vec2(-rOut, rOut) * 0.72, 0.0, 1.0)).a;
+  float d3 = texture2D(uMap, clamp(vUv + vec2(rOut, -rOut) * 0.72, 0.0, 1.0)).a;
+  float d4 = texture2D(uMap, clamp(vUv + vec2(-rOut, -rOut) * 0.72, 0.0, 1.0)).a;
+  float farA = max(max(max(d1, d2), max(d3, d4)), nearA);
+
+  if (tex.a < 0.02 && farA < 0.04) discard;
+
+  float flame = fbm(vec2(vUv.x * 9.0, vUv.y * 11.0 - uTime * 2.8));
+  vec3 goldCol = vec3(1.16, 0.93, 0.42);
+  vec3 inkRimCol = vec3(0.11, 0.09, 0.07);
+  vec3 spiritCol = mix(uSchoolColor * 1.12, goldCol, clamp(0.25 + uFormTier * 0.16 + uLevelBurst * 0.45, 0.0, 0.92));
+
+  float t1 = clamp(uFormTier, 0.0, 1.0);
+  float t2 = clamp(uFormTier - 1.0, 0.0, 1.0);
+  float t3 = clamp(uFormTier - 2.0, 0.0, 1.0);
+  float t4 = clamp(uFormTier - 3.0, 0.0, 1.0);
+
+  if (tex.a < 0.04) {
+    float auraStrength = clamp(uFormTier * 0.20 + uLevelBurst * 0.85 + uMeditate * 0.24 + uSwordIntent * 0.18, 0.0, 1.0);
+    float upMask = smoothstep(0.06, 0.24, vUv.y);
+    float flameEdge = smoothstep(0.18, 0.82, flame * 0.85 + nearA * 0.55);
+    float rimCore = smoothstep(0.15, 0.70, nearA) * (0.65 + 0.35 * flameEdge);
+    float darkCushion = smoothstep(0.08, 0.52, farA) * (1.0 - rimCore * 0.72);
+    vec3 rimCol = mix(inkRimCol, spiritCol, smoothstep(0.05, 0.55, rimCore));
+    float alpha = clamp((darkCushion * 0.44 + rimCore * 0.90) * auraStrength * upMask, 0.0, 0.92);
+    if (alpha < 0.02) discard;
+    gl_FragColor = vec4(min(rimCol, vec3(1.24)), alpha);
+    return;
+  }
+
+  vec3 col = mix(tex.rgb, tex.rgb * uEnvTint, uEnvMix);
+  float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+
+  // Tier 1+: School-colored silk gradient on lower hem/sleeves + pulsing gleam along back sword
+  float robeMask = smoothstep(0.42, 0.84, lum) * (1.0 - smoothstep(0.68, 0.84, vUv.y)) * smoothstep(0.10, 0.24, vUv.y);
+  float hemGrad = 1.0 - smoothstep(0.14, 0.64, vUv.y);
+  col = mix(col, mix(col, uSchoolColor * (0.72 + 0.42 * lum), 0.34 + 0.24 * hemGrad), t1 * robeMask);
+
+  float swordBand = smoothstep(0.42, 0.52, vUv.y) * (1.0 - smoothstep(0.84, 0.92, vUv.y));
+  float swordTint = smoothstep(0.025, 0.085, tex.b - tex.r) * swordBand;
+  float swordPulse = 0.65 + 0.35 * sin(uTime * 4.2 + vUv.y * 12.0);
+  col += mix(uSchoolColor, goldCol, 0.45) * swordTint * (0.35 * t1 + 0.38 * t2 + 0.45 * uLevelBurst) * swordPulse;
+
+  // Tier 2+: Burnished gilded bronze-gold trim (泥金滚边) & flowing cloud-scroll embroidery (流金云篆)
+  if (t2 > 0.01) {
+    float hemTrim = smoothstep(0.12, 0.38, lum) * (1.0 - smoothstep(0.38, 0.62, lum))
+      * (1.0 - smoothstep(0.56, 0.72, vUv.y)) * smoothstep(0.10, 0.22, vUv.y);
+    float cloudNoise = fbm(vec2(vUv.x * 7.5 + sin(uTime * 0.55) * 0.25, vUv.y * 9.0 - uTime * 0.65));
+    float cloudLine = (1.0 - smoothstep(0.0, 0.055, abs(cloudNoise - 0.52))) * robeMask;
+    col = mix(col, mix(vec3(0.68, 0.49, 0.16), goldCol, 0.72), hemTrim * t2 * 0.68);
+    col += goldCol * cloudLine * t2 * 0.42;
+  }
+
+  // Tier 3+: Periodic celestial radiance band sweeping upward (霞光流转)
+  if (t3 > 0.01) {
+    float sweepY = fract(uTime * 0.38);
+    float sweep = (1.0 - smoothstep(0.0, 0.13, abs(vUv.y - sweepY))) * robeMask;
+    col += mix(uSchoolColor * 1.15, goldCol, 0.68) * sweep * t3 * 0.38;
+  }
+
+  // Tier 4: Embedded twinkling starlight flecks on sleeves/hem + imperial golden-jade sheen
+  if (t4 > 0.01) {
+    vec2 sg = vUv * 24.0;
+    vec2 sid = floor(sg);
+    vec2 sf = fract(sg) - 0.5;
+    float sh = hash21(sid + 9.3);
+    float twinkle = step(0.84, sh) * (0.5 + 0.5 * sin(uTime * 5.2 + sh * 41.0));
+    float speck = (1.0 - smoothstep(0.04, 0.20, length(sf))) * twinkle * robeMask;
+    col += vec3(1.20, 1.08, 0.68) * speck * t4 * 0.85;
+    col = mix(col, col * vec3(1.06, 1.02, 0.90) + vec3(0.06, 0.04, 0.01), t4 * robeMask * 0.38);
+  }
+
+  // Crisp inner contour rim + surging golden-jade level-up burst
+  float innerRim = (1.0 - smoothstep(0.08, 0.55, tex.a));
+  float rimFactor = clamp(uMeditate * 0.45 + uFormTier * 0.14 + uLevelBurst * 0.65, 0.0, 0.95);
+  col = mix(col, spiritCol, innerRim * rimFactor);
+  if (uLevelBurst > 0.01) {
+    float burstWave = (1.0 - smoothstep(0.0, 0.28, abs(vUv.y - clamp(1.0 - uLevelBurst, 0.0, 1.0))));
+    col += mix(goldCol, vec3(1.18, 1.12, 0.86), 0.35) * (uLevelBurst * 0.22 + burstWave * uLevelBurst * 0.28) * smoothstep(0.18, 0.72, lum);
+  }
+
   // Preserves ink linework on hit (never flat chalk white)
   col = mix(col, col * vec3(1.26, 0.86, 0.78) + vec3(0.10, 0.03, 0.02), uHitFlash * 0.6);
-  gl_FragColor = vec4(min(col, vec3(1.06)), tex.a);
+  gl_FragColor = vec4(min(col, vec3(1.24)), tex.a);
 }
 `;
 
@@ -1729,5 +1832,380 @@ void main() {
   float alpha = clamp(max(bandHalo * 0.68 + (g1Halo + g2Halo) * 0.52, fg * 0.96), 0.0, 0.96);
   if (alpha < 0.02) discard;
   gl_FragColor = vec4(min(col, vec3(1.06)), alpha);
+}
+`;
+
+/**
+ * v3.3 Back Regalia Billboard (流霞仙绫 / 金丹圆光轮 / 六翼·十翼剑羽 / 重轮天命神环·紫金仙冠)
+ * Centered on measured immortal.png shoulder/back anatomy so it stays locked when facing flips.
+ */
+export const IMMORTAL_HALO_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+export const IMMORTAL_HALO_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uFormTier;
+uniform float uMoveAmt;
+uniform float uLevelBurst;
+uniform vec3 uSchoolColor;
+varying vec2 vUv;
+${NOISE_GLSL}
+
+// Signed distance to a tapered archaic sword-feather pinion
+float sdSwordWing(vec2 p, vec2 origin, float ang, float len, float halfW) {
+  vec2 d = p - origin;
+  float c = cos(ang);
+  float s = sin(ang);
+  vec2 q = vec2(d.x * c + d.y * s, -d.x * s + d.y * c);
+  float u = clamp(q.x / max(0.001, len), 0.0, 1.0);
+  float profile = halfW * sin(pow(u, 0.72) * 3.14159265) * (1.0 - 0.15 * u);
+  float inside = (step(0.0, q.x) * step(q.x, len)) > 0.5 ? abs(q.y) - profile : length(q - vec2(clamp(q.x, 0.0, len), 0.0));
+  return inside;
+}
+
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float t1 = clamp(uFormTier, 0.0, 1.0);
+  float t2 = clamp(uFormTier - 1.0, 0.0, 1.0);
+  float t3 = clamp(uFormTier - 2.0, 0.0, 1.0);
+  float t4 = clamp(uFormTier - 3.0, 0.0, 1.0);
+  float boost = clamp(uLevelBurst, 0.0, 1.0);
+
+  if (t1 < 0.02 && boost < 0.02) discard;
+
+  vec3 gold = vec3(1.18, 0.94, 0.44);
+  vec3 paleGold = vec3(1.22, 1.12, 0.78);
+  vec3 inkDark = vec3(0.11, 0.09, 0.07);
+  vec3 schoolBright = mix(uSchoolColor * 1.18, gold, 0.22);
+
+  vec3 accCol = vec3(0.0);
+  float accA = 0.0;
+
+  // Helper composite (standard over blend onto premultiplied-like accumulator)
+  // 1) Tier 3 & 4: Symmetrical 6-wing / 10-wing Spirit Sword Pinions (drawn furthest back)
+  if (t3 > 0.01) {
+    vec2 mp = vec2(abs(p.x), p.y);
+    float breath = sin(uTime * 2.3) * 0.04 + uMoveAmt * 0.06 + boost * 0.09;
+    float wingSum = 0.0;
+    float wingOutline = 0.0;
+    float wingCore = 0.0;
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i);
+      float activeW = i < 3 ? t3 : t4;
+      if (activeW < 0.01) continue;
+      float baseAng = 0.56 - fi * 0.27 + breath * (0.6 + fi * 0.12);
+      float len = (0.58 + (i == 0 ? 0.16 : i == 1 ? 0.22 : i == 2 ? 0.12 : i == 3 ? 0.08 : -0.02)) * (0.94 + 0.08 * t4);
+      float hw = i == 1 ? 0.068 : i == 0 ? 0.060 : 0.052;
+      vec2 orig = vec2(0.16, 0.06 - fi * 0.045);
+      float d = sdSwordWing(mp, orig, baseAng, len, hw);
+      float edge = (1.0 - smoothstep(-0.008, 0.022, d)) * activeW;
+      float fill = (1.0 - smoothstep(-0.012, 0.006, d)) * activeW;
+      float ridge = (1.0 - smoothstep(-0.016, 0.004, d + hw * 0.52)) * activeW;
+      wingOutline = max(wingOutline, edge);
+      wingSum = max(wingSum, fill);
+      wingCore = max(wingCore, ridge);
+    }
+    if (wingOutline > 0.02) {
+      vec3 wc = mix(inkDark, mix(schoolBright, gold, 0.42 + 0.25 * t4), smoothstep(0.12, 0.72, wingSum));
+      wc = mix(wc, paleGold, wingCore * 0.78);
+      float wa = clamp(wingOutline * 0.90, 0.0, 0.92);
+      accCol = mix(accCol, wc, wa);
+      accA = max(accA, wa);
+    }
+  }
+
+  // 2) Tier 4: Outer counter-rotating 12-arc Mandate Halo (重轮天命神环)
+  if (t4 > 0.01) {
+    vec2 hp = p - vec2(0.0, 0.04);
+    float r = length(hp);
+    float ang = atan(hp.y, hp.x);
+    float rRing = 0.56 + 0.012 * sin(uTime * 2.0);
+    float ringOut = 1.0 - smoothstep(0.018, 0.040, abs(r - rRing));
+    float ringCore = 1.0 - smoothstep(0.0, 0.020, abs(r - rRing));
+    float seg = smoothstep(0.08, 0.36, sin(ang * 12.0 + uTime * 0.55));
+    float mask = clamp(ringOut * (0.45 + 0.55 * seg), 0.0, 1.0) * t4;
+    if (mask > 0.02) {
+      vec3 rc = mix(inkDark, gold, smoothstep(0.08, 0.55, ringCore));
+      float ra = mask * 0.88;
+      accCol = mix(accCol, rc, ra);
+      accA = max(accA, ra);
+    }
+    // 12 starry nodes around outer ring
+    float aStep = 0.52359878;
+    float rotA = mod(ang + uTime * 0.55 + aStep * 0.5, aStep) - aStep * 0.5;
+    vec2 nodeP = vec2(cos(rotA), sin(rotA)) * r;
+    float nd = length(nodeP - vec2(rRing, 0.0));
+    float nOut = (1.0 - smoothstep(0.018, 0.036, nd)) * t4;
+    float nCore = (1.0 - smoothstep(0.0, 0.020, nd)) * t4;
+    if (nOut > 0.02) {
+      vec3 nc = mix(inkDark, paleGold, smoothstep(0.10, 0.65, nCore));
+      accCol = mix(accCol, nc, nOut * 0.94);
+      accA = max(accA, nOut * 0.94);
+    }
+  }
+
+  // 3) Tier 2+: Rotating Song-Yuan Golden Core Dao Wheel (金丹圆光轮)
+  if (t2 > 0.01) {
+    vec2 hp = p - vec2(0.0, 0.04);
+    float r = length(hp);
+    float ang = atan(hp.y, hp.x);
+    float w1 = 1.0 - smoothstep(0.012, 0.030, abs(r - 0.31));
+    float w2 = 1.0 - smoothstep(0.014, 0.032, abs(r - 0.39));
+    float w1c = 1.0 - smoothstep(0.0, 0.016, abs(r - 0.31));
+    float w2c = 1.0 - smoothstep(0.0, 0.018, abs(r - 0.39));
+    float spokes = (1.0 - smoothstep(0.0, 0.09, abs(sin((ang - uTime * 0.48) * 4.0))))
+      * smoothstep(0.28, 0.31, r) * (1.0 - smoothstep(0.39, 0.415, r));
+    float wheelOut = max(max(w1, w2), spokes) * t2;
+    float wheelCore = max(max(w1c, w2c), spokes * 0.9) * t2;
+    // Soft ambient warm aura behind wheel
+    float innerWash = (1.0 - smoothstep(0.18, 0.43, r)) * 0.22 * t2;
+    if (innerWash > 0.01) {
+      accCol = mix(accCol, mix(schoolBright, gold, 0.6), innerWash);
+      accA = max(accA, innerWash);
+    }
+    if (wheelOut > 0.02) {
+      vec3 wc = mix(inkDark, gold, smoothstep(0.08, 0.56, wheelCore));
+      float wa = clamp(wheelOut * 0.92, 0.0, 0.94);
+      accCol = mix(accCol, wc, wa);
+      accA = max(accA, wa);
+    }
+    // 8 glowing Dharma pearls at r = 0.435
+    float pStep = 0.78539816;
+    float pRot = mod(ang - uTime * 0.48 + pStep * 0.5, pStep) - pStep * 0.5;
+    vec2 pearlP = vec2(cos(pRot), sin(pRot)) * r;
+    float pd = length(pearlP - vec2(0.435, 0.0));
+    float pOut = (1.0 - smoothstep(0.020, 0.040, pd)) * t2;
+    float pCore = (1.0 - smoothstep(0.0, 0.022, pd)) * t2;
+    if (pOut > 0.02) {
+      vec3 pc = mix(inkDark, mix(gold, paleGold, 0.6), smoothstep(0.12, 0.65, pCore));
+      accCol = mix(accCol, pc, pOut * 0.95);
+      accA = max(accA, pOut * 0.95);
+    }
+  }
+
+  // 4) Tier 1+: Twin Daoist Celestial Silk Ribbons (流霞仙绫)
+  if (t1 > 0.01 || boost > 0.02) {
+    float rStrength = max(t1, boost * 0.85);
+    float ax = abs(p.x);
+    float ribbonSpan = smoothstep(0.12, 0.22, ax) * (1.0 - smoothstep(0.84, 0.94, ax));
+    float flutter = (0.045 + 0.045 * uMoveAmt) * sin(ax * 9.5 - uTime * 3.8 + 0.6);
+    float archY = 0.22 - 0.16 * smoothstep(0.15, 0.72, ax) + 0.09 * smoothstep(0.56, 0.90, ax) + flutter;
+    float archY2 = 0.14 - 0.26 * smoothstep(0.14, 0.68, ax) + 0.04 * sin(ax * 11.0 - uTime * 4.4);
+    float widthA = mix(0.064, 0.016, smoothstep(0.20, 0.90, ax));
+    float widthB = mix(0.044, 0.012, smoothstep(0.20, 0.82, ax));
+    float dA = abs(p.y - archY);
+    float dB = abs(p.y - archY2);
+    float ribOutA = (1.0 - smoothstep(widthA * 0.65, widthA * 1.38, dA)) * ribbonSpan;
+    float ribFillA = (1.0 - smoothstep(0.0, widthA * 0.95, dA)) * ribbonSpan;
+    float ribGoldA = (1.0 - smoothstep(0.0, widthA * 0.30, dA)) * ribbonSpan;
+    float spanB = smoothstep(0.16, 0.24, ax) * (1.0 - smoothstep(0.68, 0.80, ax));
+    float ribOutB = (1.0 - smoothstep(widthB * 0.65, widthB * 1.38, dB)) * spanB * 0.85;
+    float ribFillB = (1.0 - smoothstep(0.0, widthB * 0.95, dB)) * spanB * 0.85;
+    float ribOut = max(ribOutA, ribOutB) * rStrength;
+    float ribFill = max(ribFillA, ribFillB) * rStrength;
+    if (ribOut > 0.02) {
+      vec3 rCol = mix(inkDark, mix(schoolBright, gold, 0.30 + 0.25 * t2), smoothstep(0.10, 0.62, ribFill));
+      rCol = mix(rCol, paleGold, ribGoldA * rStrength * 0.82);
+      float ra = clamp(ribOut * 0.92, 0.0, 0.95);
+      accCol = mix(accCol, rCol, ra);
+      accA = max(accA, ra);
+    }
+  }
+
+  // 5) Tier 4: Floating 3-Pronged Golden Lotus Immortal Crown hovering cleanly above topknot
+  if (t4 > 0.01) {
+    vec2 cp = p - vec2(0.02, 0.44 + sin(uTime * 2.6) * 0.014);
+    float cBase = 1.0 - smoothstep(0.014, 0.032, length(vec2(max(0.0, abs(cp.x) - 0.11), cp.y + 0.025)));
+    float prongC = sdSwordWing(cp, vec2(0.0, -0.02), 1.5707963, 0.14, 0.032);
+    float prongL = sdSwordWing(cp, vec2(-0.075, -0.025), 1.98, 0.11, 0.026);
+    float prongR = sdSwordWing(cp, vec2(0.075, -0.025), 1.16, 0.11, 0.026);
+    float crownD = min(min(prongC, prongL), prongR);
+    float cOut = max(cBase, 1.0 - smoothstep(-0.006, 0.020, crownD)) * t4;
+    float cFill = max(cBase * 0.85, 1.0 - smoothstep(-0.010, 0.006, crownD)) * t4;
+    float jewel = (1.0 - smoothstep(0.014, 0.030, length(cp - vec2(0.0, 0.028)))) * t4;
+    if (cOut > 0.02) {
+      vec3 cc = mix(inkDark, gold, smoothstep(0.10, 0.65, cFill));
+      cc = mix(cc, paleGold, jewel * 0.92);
+      accCol = mix(accCol, cc, cOut * 0.96);
+      accA = max(accA, cOut * 0.96);
+    }
+  }
+
+  if (accA < 0.02) discard;
+  gl_FragColor = vec4(min(accCol, vec3(1.24)), clamp(accA, 0.0, 0.95));
+}
+`;
+
+/**
+ * v3.3 Grounded Immortal Pedestal (莲座法台):
+ * Polar SDF concentric evolution from Jade Compass Ring -> 8-Petal Golden Lotus -> 12-Petal Sword-Lotus -> Nine-Palace Ring.
+ */
+export const IMMORTAL_PEDESTAL_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uFormTier;
+uniform vec3 uSchoolColor;
+uniform float uLevelBurst;
+varying vec2 vUv;
+
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float ang = atan(p.y, p.x);
+
+  float t1 = clamp(uFormTier, 0.0, 1.0);
+  float t2 = clamp(uFormTier - 1.0, 0.0, 1.0);
+  float t3 = clamp(uFormTier - 2.0, 0.0, 1.0);
+  float t4 = clamp(uFormTier - 3.0, 0.0, 1.0);
+  float boost = clamp(uLevelBurst, 0.0, 1.0);
+
+  if (t1 < 0.02 && boost < 0.02) discard;
+
+  vec3 inkDark = vec3(0.11, 0.09, 0.07);
+  vec3 gold = vec3(1.16, 0.92, 0.42);
+  vec3 paleGold = vec3(1.22, 1.10, 0.72);
+  vec3 schoolCol = mix(uSchoolColor * 1.12, gold, 0.25);
+
+  vec3 col = inkDark;
+  float alpha = 0.0;
+
+  // Tier 1+: Rotating Jade Spirit Compass Ring (r = 0.38) + 4 cardinal ticks
+  if (t1 > 0.01 || boost > 0.02) {
+    float s1 = max(t1, boost * 0.8);
+    float ringOut = 1.0 - smoothstep(0.018, 0.048, abs(r - 0.38));
+    float ringCore = 1.0 - smoothstep(0.0, 0.024, abs(r - 0.38));
+    float ticks = (1.0 - smoothstep(0.0, 0.09, abs(sin((ang + uTime * 0.45) * 2.0))))
+      * smoothstep(0.32, 0.35, r) * (1.0 - smoothstep(0.42, 0.46, r));
+    float mOut = max(ringOut, ticks) * s1;
+    float mCore = max(ringCore, ticks * 0.85) * s1;
+    vec3 c1 = mix(inkDark, schoolCol, smoothstep(0.10, 0.55, mCore));
+    col = mix(col, c1, clamp(mOut, 0.0, 1.0));
+    alpha = max(alpha, mOut * 0.86);
+  }
+
+  // Tier 2+: 8-petal rotating Golden Lotus Dharma Seat (r = 0.48)
+  if (t2 > 0.01) {
+    float petalR = 0.32 + 0.17 * pow(abs(cos((ang - uTime * 0.36) * 4.0)), 0.75);
+    float pEdge = 1.0 - smoothstep(0.0, 0.036, abs(r - petalR));
+    float pFill = (1.0 - smoothstep(0.30, petalR, r)) * smoothstep(0.18, 0.30, r) * 0.38;
+    float pCore = 1.0 - smoothstep(0.0, 0.018, abs(r - petalR));
+    vec3 c2 = mix(inkDark, gold, smoothstep(0.08, 0.56, pCore));
+    float a2 = max(pEdge * 0.90, pFill) * t2;
+    col = mix(col, c2, clamp(pEdge, 0.0, 1.0));
+    if (pFill > 0.02 && alpha < pFill) col = mix(col, schoolCol, pFill * 0.65);
+    alpha = max(alpha, a2);
+  }
+
+  // Tier 3+: Counter-rotating 12-petal Sword Lotus (r = 0.68)
+  if (t3 > 0.01) {
+    float petal12 = 0.50 + 0.18 * pow(abs(sin((ang + uTime * 0.32) * 6.0)), 0.65);
+    float edge12 = 1.0 - smoothstep(0.0, 0.034, abs(r - petal12));
+    float core12 = 1.0 - smoothstep(0.0, 0.018, abs(r - petal12));
+    vec3 c3 = mix(inkDark, mix(schoolCol, gold, 0.58), smoothstep(0.08, 0.55, core12));
+    col = mix(col, c3, clamp(edge12 * t3, 0.0, 1.0));
+    alpha = max(alpha, edge12 * t3 * 0.88);
+  }
+
+  // Tier 4: Nine-Palace constellation outer ring (r = 0.84) + 8 orbiting golden motes
+  if (t4 > 0.01) {
+    float ring4 = 1.0 - smoothstep(0.016, 0.042, abs(r - 0.84));
+    float core4 = 1.0 - smoothstep(0.0, 0.022, abs(r - 0.84));
+    float dash4 = smoothstep(0.06, 0.32, sin(ang * 9.0 - uTime * 0.5));
+    float m4 = ring4 * (0.42 + 0.58 * dash4) * t4;
+    float pStep = 0.78539816;
+    float mRot = mod(ang + uTime * 0.62 + pStep * 0.5, pStep) - pStep * 0.5;
+    vec2 moteP = vec2(cos(mRot), sin(mRot)) * r;
+    float md = length(moteP - vec2(0.84, 0.0));
+    float mote = (1.0 - smoothstep(0.016, 0.038, md)) * t4;
+    vec3 c4 = mix(inkDark, gold, smoothstep(0.10, 0.55, core4));
+    col = mix(col, c4, clamp(m4, 0.0, 1.0));
+    col = mix(col, paleGold, clamp(mote, 0.0, 1.0));
+    alpha = max(alpha, max(m4 * 0.86, mote * 0.96));
+  }
+
+  // Subtle base glow surge during level-up
+  if (boost > 0.02) {
+    float flare = (1.0 - smoothstep(0.05, 0.68, r)) * boost * 0.42;
+    col = mix(col, paleGold, flare);
+    alpha = max(alpha, flare);
+  }
+
+  if (alpha < 0.02) discard;
+  gl_FragColor = vec4(min(col, vec3(1.22)), clamp(alpha, 0.0, 0.94));
+}
+`;
+
+/**
+ * v3.3 Ascension Sky Pillar (破境冲天光柱):
+ * Triggered on level-up, choice pick, fusion, encounter, and realm breakthrough.
+ */
+export const ASCENSION_PILLAR_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+export const ASCENSION_PILLAR_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uBurst;
+uniform vec3 uSchoolColor;
+varying vec2 vUv;
+${NOISE_GLSL}
+
+void main() {
+  float b = clamp(uBurst, 0.0, 1.0);
+  if (b < 0.01) discard;
+
+  float x = (vUv.x - 0.5) * 2.0; // -1..1
+  float y = vUv.y;               // 0 base -> 1 sky
+  float ax = abs(x);
+
+  // Pillar tapers gracefully upward and softens at both ends
+  float halfW = mix(0.66, 0.24, smoothstep(0.0, 0.95, y)) * (0.72 + 0.34 * b);
+  float vFade = smoothstep(0.0, 0.06, y) * (1.0 - smoothstep(0.58, 1.0, y));
+
+  float outerVeil = 1.0 - smoothstep(halfW * 0.72, halfW * 1.25, ax);
+  float body = 1.0 - smoothstep(0.0, halfW, ax);
+  float core = 1.0 - smoothstep(0.0, halfW * 0.34, ax);
+
+  // Dual upward-spiraling helical rune ribbons
+  float helixA = sin(y * 15.0 - uTime * 7.5);
+  float helixB = sin(y * 15.0 - uTime * 7.5 + 3.14159265);
+  float ribX = halfW * 0.72;
+  float ribbonA = (1.0 - smoothstep(0.02, 0.14, abs(x - helixA * ribX))) * smoothstep(0.0, 0.25, cos(y * 15.0 - uTime * 7.5) + 0.45);
+  float ribbonB = (1.0 - smoothstep(0.02, 0.14, abs(x - helixB * ribX))) * smoothstep(0.0, 0.25, cos(y * 15.0 - uTime * 7.5 + 3.14159265) + 0.45);
+  float ribbons = clamp(ribbonA + ribbonB, 0.0, 1.0);
+
+  // Rising starlight motes & flowing grain
+  float streaks = fbm(vec2(x * 8.0, y * 10.0 - uTime * 5.2));
+  vec2 mg = vec2(vUv.x * 10.0, vUv.y * 22.0 - uTime * 8.0);
+  vec2 mid = floor(mg);
+  vec2 mf = fract(mg) - 0.5;
+  float mh = hash21(mid + 5.7);
+  float mote = step(0.84, mh) * (1.0 - smoothstep(0.04, 0.20, length(mf))) * (1.0 - smoothstep(halfW * 0.3, halfW * 1.15, ax));
+
+  // Warm grounded base flare framing the immortal rather than obscuring torso/face
+  float baseFlare = (1.0 - smoothstep(0.0, 0.20, y)) * (1.0 - smoothstep(0.22, 0.96, ax));
+  float torsoWindow = (1.0 - smoothstep(0.0, 0.34, ax)) * smoothstep(0.01, 0.06, y) * (1.0 - smoothstep(0.11, 0.24, y));
+
+  vec3 inkEdge = vec3(0.13, 0.10, 0.07);
+  vec3 gold = vec3(1.18, 0.95, 0.46);
+  vec3 paleGold = vec3(1.24, 1.16, 0.86);
+  vec3 beamHue = mix(uSchoolColor * 1.14, gold, 0.60);
+
+  vec3 col = mix(inkEdge, beamHue, smoothstep(0.08, 0.62, body * (0.74 + 0.44 * streaks)));
+  col = mix(col, paleGold, clamp(core * 0.70 + ribbons * 0.74 + mote * 0.90 + baseFlare * 0.56, 0.0, 1.0));
+
+  float coreAlpha = outerVeil * 0.22 + body * 0.46 + core * 0.28 + baseFlare * 0.42;
+  float alpha = clamp((coreAlpha * (1.0 - 0.68 * torsoWindow) + ribbons * 0.62 + mote * 0.85) * vFade * b, 0.0, 0.80);
+  if (alpha < 0.02) discard;
+  gl_FragColor = vec4(min(col, vec3(1.24)), alpha);
 }
 `;
