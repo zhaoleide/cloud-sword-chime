@@ -529,7 +529,13 @@ async function main() {
       window.__cloudSwordDebug.setKey("KeyD", true);
       window.__cloudSwordDebug.setKey("Space", true);
     });
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 12; k++) {
+      if (k === 2) {
+        await page.evaluate(() => {
+          window.__cloudSwordDebug.setKey("KeyD", false);
+          window.__cloudSwordDebug.setKey("Space", false);
+        });
+      }
       await page.evaluate(() => window.advanceTime?.(160));
       const st = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
       if (st.mode === "levelup" || st.mode === "encounter") {
@@ -692,9 +698,67 @@ async function main() {
       verifiedMaps.push({ id: m.id, world: st.world, groundStyle: st.groundStyle, rimStyle: st.rimStyle, boss: st.tribulation.bossKind });
     }
 
-    // Return to Cave Abode menu: verify Records MVP skill icons, then capture 4-world selector
+    // Return to Cave Abode menu: verify v3.2 Cultivation system, Records MVP skill icons, then capture 4-world selector
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(350);
+    await page.click('[data-tab="cultivation"]');
+    await page.waitForTimeout(150);
+    const meridianCardCount = await page.locator(".meridian-card").count();
+    const meridianSvgCount = await page.locator(".meridian-card svg.skill-seal-svg").count();
+    assert(meridianCardCount === 8, `Expected 8 meridian cards, got ${meridianCardCount}`);
+    assert(meridianSvgCount === 8, `Expected 8 meridian SVGs, got ${meridianSvgCount}`);
+
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.addSouls(600);
+    });
+    await page.waitForTimeout(100);
+    await page.click('[data-upgrade-meridian="meridian_heart"]');
+    await page.click('[data-upgrade-meridian="meridian_edge"]');
+    await page.click('[data-upgrade-meridian="meridian_reroll"]');
+    await page.click('[data-upgrade-meridian="meridian_nirvana"]');
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: path.join(OUT_DIR, "25-cultivation-meridians.png") });
+
+    const sCultMenu = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sCultMenu.cultivationRank === 4, `Expected cultivationRank 4 after 4 upgrades, got ${sCultMenu.cultivationRank}`);
+
+    await page.click("[data-start]");
+    await page.waitForTimeout(120);
+    const sCultRun = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sCultRun.player.maxHp === 132, `Expected maxHp 132 (120 + 12 from heart lv1), got ${sCultRun.player.maxHp}`);
+    assert(sCultRun.rerollsLeft === 1, `Expected rerollsLeft 1, got ${sCultRun.rerollsLeft}`);
+    assert(sCultRun.revivesLeft === 1, `Expected revivesLeft 1, got ${sCultRun.revivesLeft}`);
+
+    // Verify level-up reroll button ("逆天改命")
+    await page.evaluate(() => window.__cloudSwordDebug.maxFusionPair("cyan_lotus_song"));
+    await page.waitForTimeout(120);
+    const rerollBtnCount = await page.locator("[data-reroll]").count();
+    assert(rerollBtnCount === 1, `Expected [data-reroll] button on levelup, got ${rerollBtnCount}`);
+    await page.click("[data-reroll]");
+    await page.waitForTimeout(100);
+    const sAfterReroll = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sAfterReroll.rerollsLeft === 0, `Expected rerollsLeft 0 after reroll, got ${sAfterReroll.rerollsLeft}`);
+    await page.keyboard.press("Digit1");
+    await page.evaluate(() => window.advanceTime?.(40));
+
+    // Verify Nirvana revive ("涅槃护心")
+    await page.evaluate(() => window.__cloudSwordDebug.triggerPlayerHit(9999));
+    await page.waitForTimeout(120);
+    const sAfterRevive = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sAfterRevive.mode === "playing", `Expected mode playing after Nirvana revive, got ${sAfterRevive.mode}`);
+    assert(sAfterRevive.revivesLeft === 0, `Expected revivesLeft 0 after Nirvana revive, got ${sAfterRevive.revivesLeft}`);
+    assert(sAfterRevive.player.hp >= 50, `Expected hp >= 50 after Nirvana revive, got ${sAfterRevive.player.hp}`);
+
+    // Return to Cave Abode menu: verify lossless reset ("散功重修")
+    await page.goto(URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(350);
+    await page.click('[data-tab="cultivation"]');
+    await page.waitForTimeout(120);
+    await page.click("[data-reset-cultivation]");
+    await page.waitForTimeout(120);
+    const sAfterReset = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sAfterReset.cultivationRank === 0, `Expected cultivationRank 0 after reset, got ${sAfterReset.cultivationRank}`);
+
     await page.click('[data-tab="records"]');
     await page.waitForTimeout(100);
     const recordMvpSvgs = await page.locator(".record-mvp-chip svg.skill-seal-svg").count();
@@ -708,7 +772,7 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "3.1-icons-stats-vfx-clarity",
+      version: "3.2-cultivation-and-balance",
       unlockedStagesCount: s0.unlockedStagesCount,
       verifiedMaps,
       hitStreaksOnCleave: sHit.hitStreaksActive,
@@ -723,6 +787,14 @@ async function main() {
         totalDamageDealt: sPrePause.totalDamageDealt,
         skillStatsCount: sPrePause.skillStatsCount,
         recordMvpSvgs,
+      },
+      v32Cultivation: {
+        meridianCardCount,
+        meridianSvgCount,
+        boughtRank: sCultMenu.cultivationRank,
+        startMaxHp: sCultRun.player.maxHp,
+        revivedHp: Math.round(sAfterRevive.player.hp),
+        resetRank: sAfterReset.cultivationRank,
       },
       expandedMap: {
         arenaRadius: sMap0.arenaRadius,

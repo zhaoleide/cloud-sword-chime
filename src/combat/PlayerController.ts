@@ -1,5 +1,6 @@
+import { computeCultivationBonuses } from "../data/artsData";
 import { clampPointToStage } from "../data/stagesData";
-import type { PlayerActionState, RootId } from "../types";
+import type { CultivationBonuses, PlayerActionState, RootId } from "../types";
 
 export interface InputSnapshot {
   moveX: number;
@@ -56,6 +57,7 @@ export class PlayerController {
 
   root: RootId = "sword_mind";
   rootLevel = 1;
+  cultivation: CultivationBonuses = computeCultivationBonuses();
 
   damageTakenTotal = 0;
   healedTotal = 0;
@@ -63,7 +65,7 @@ export class PlayerController {
   fullCleaveCount = 0;
   meditateTime = 0;
 
-  reset(root: RootId, rootLevel: number): void {
+  reset(root: RootId, rootLevel: number, cultivation: CultivationBonuses = this.cultivation): void {
     this.x = 0;
     this.z = 0;
     this.vx = 0;
@@ -73,9 +75,11 @@ export class PlayerController {
     this.facingSign = 1;
     this.root = root;
     this.rootLevel = rootLevel;
+    this.cultivation = cultivation;
 
     const bonusHp =
-      root === "mountain_still" ? rootLevel * 12 : root === "green_dao" ? rootLevel * 16 : 0;
+      (root === "mountain_still" ? rootLevel * 12 : root === "green_dao" ? rootLevel * 16 : 0) +
+      this.cultivation.bonusMaxHp;
     this.maxHp = 120 + bonusHp;
     this.hp = this.maxHp;
     this.invulnTimer = 0;
@@ -117,7 +121,15 @@ export class PlayerController {
     const windPassive = windStepLevel > 0 ? 0.1 + (windStepLevel - 1) * 0.05 : 0;
     const vortexBuff = this.windBuffTimer > 0 ? 0.28 : 0;
     const causeway = this.onCrossCauseway ? 0.1 : 0;
-    return 1 + rootBonus + windPassive + vortexBuff + this.stageSpeedBonus + causeway;
+    return (
+      1 +
+      rootBonus +
+      windPassive +
+      vortexBuff +
+      this.stageSpeedBonus +
+      causeway +
+      this.cultivation.moveSpeedBonus
+    );
   }
 
   getIntentChargeRate(swordHeartLevel: number, mainLevelBonus = 0): number {
@@ -126,7 +138,14 @@ export class PlayerController {
     const passiveMult =
       swordHeartLevel > 0 ? 1 + 0.18 + (swordHeartLevel - 1) * 0.14 : 1;
     const springMult = this.inTaijiSpring ? 2.0 : 1.0;
-    return base * rootMult * passiveMult * (1 + mainLevelBonus) * springMult;
+    return (
+      base *
+      rootMult *
+      passiveMult *
+      (1 + mainLevelBonus) *
+      (1 + this.cultivation.intentRateBonus) *
+      springMult
+    );
   }
 
   getMeditationRadius(qiankunLevel: number, hasStarryFusion: boolean): number {
@@ -140,18 +159,20 @@ export class PlayerController {
   }
 
   getMagnetRadius(qiankunLevel: number, hasStarryFusion: boolean): number {
-    const rootMult = this.root === "green_dao" ? 1 + this.rootLevel * 0.1 : 1;
+    const rootMult =
+      (this.root === "green_dao" ? 1 + this.rootLevel * 0.1 : 1) * this.cultivation.magnetMult;
     const medR = this.getMeditationRadius(qiankunLevel, hasStarryFusion);
     return this.state === "meditating" ? medR * 2.4 * rootMult : 5.2 * rootMult;
   }
 
   getDamageReduction(qiankunLevel: number): number {
-    if (this.state !== "meditating") return 0;
+    const cultDr = this.cultivation.baseDamageReduction;
+    if (this.state !== "meditating") return Math.min(0.45, cultDr);
     const base = 0.2;
     const rootBonus = this.root === "mountain_still" ? this.rootLevel * 0.05 : 0;
     const passiveBonus =
       qiankunLevel > 0 ? 0.06 + (qiankunLevel - 1) * 0.05 : 0;
-    return Math.min(0.68, base + rootBonus + passiveBonus);
+    return Math.min(0.72, base + rootBonus + passiveBonus + cultDr);
   }
 
   takeDamage(amount: number, qiankunLevel: number): boolean {
@@ -160,7 +181,7 @@ export class PlayerController {
     const actual = Math.max(1, amount * (1 - dr));
     this.hp = Math.max(0, this.hp - actual);
     this.damageTakenTotal += actual;
-    this.invulnTimer = 0.55;
+    this.invulnTimer = 0.55 + this.cultivation.bonusInvulnSec;
     this.hitFlash = 1.0;
     return true;
   }
@@ -286,18 +307,24 @@ export class PlayerController {
           justFilledIntent = true;
         }
 
-        // Gentle meditation health regeneration from green dao root / gourd passive / taiji spring / relic
+        // Gentle meditation health regeneration from green dao root / gourd passive / taiji spring / relic / spring meridian
         const regen =
           (this.root === "green_dao" ? this.rootLevel * 0.6 : 0) +
           (greenGourdLevel > 0 ? 0.8 + greenGourdLevel * 0.65 : 0) +
           (this.inTaijiSpring ? 3.5 : 0) +
-          (stillnessRelic ? 1.4 : 0);
+          (stillnessRelic ? 1.4 : 0) +
+          this.cultivation.passiveRegenPerSec * 2.0;
         if (regen > 0) {
           this.heal(regen * dt);
         }
       } else {
         this.state = this.cleaveFlashTimer > 0.12 ? "cleaving" : "idle";
       }
+    }
+
+    // Continuous passive health regeneration from 青囊灵泉 when not meditating
+    if (this.state !== "meditating" && this.cultivation.passiveRegenPerSec > 0) {
+      this.heal(this.cultivation.passiveRegenPerSec * dt);
     }
 
     // Keep player inside the current world's exact shaped terrace boundary

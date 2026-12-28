@@ -7,11 +7,14 @@ export class BambooSlipModal {
   private readonly headingEl: HTMLDivElement;
   private readonly loadoutEl: HTMLDivElement;
   private readonly cardsEl: HTMLDivElement;
+  private readonly footerEl: HTMLDivElement;
   private onPick: (idx: number) => void;
+  private onReroll?: () => void;
   private lastSignature = "";
 
-  constructor(onPick: (idx: number) => void) {
+  constructor(onPick: (idx: number) => void, onReroll?: () => void) {
     this.onPick = onPick;
+    this.onReroll = onReroll;
     this.root = document.createElement("div");
     this.root.className = "overlay-backdrop pointer-on";
     this.root.style.display = "none";
@@ -20,11 +23,13 @@ export class BambooSlipModal {
         <div class="bamboo-heading" data-heading>灵台顿悟 · 择一入道</div>
         <div class="bamboo-loadout-bar" data-loadout></div>
         <div class="bamboo-cards" data-cards></div>
+        <div class="bamboo-footer" data-footer></div>
       </div>
     `;
     this.headingEl = this.root.querySelector("[data-heading]")!;
     this.loadoutEl = this.root.querySelector("[data-loadout]")!;
     this.cardsEl = this.root.querySelector("[data-cards]")!;
+    this.footerEl = this.root.querySelector("[data-footer]")!;
   }
 
   private collectHighlightIds(snap: HudSnapshot): Set<string> {
@@ -119,6 +124,8 @@ export class BambooSlipModal {
       this.lastSignature = sig;
       this.headingEl.textContent = "奇遇机缘 · 一念择道";
       this.renderLoadoutStrip(snap, new Set());
+      this.footerEl.style.display = "none";
+      this.footerEl.innerHTML = "";
       this.cardsEl.innerHTML = "";
       snap.encounterChoices.forEach((c, idx) => {
         const btn = document.createElement("button");
@@ -145,7 +152,7 @@ export class BambooSlipModal {
       return;
     }
 
-    const sig = `lv:${snap.level}:${ownedSig}:${snap.choices.map((c) => `${c.kind}-${c.id}-${c.levelAfter}-${c.fusionHint ?? ""}`).join("|")}`;
+    const sig = `lv:${snap.level}:${snap.rerollsLeft}:${snap.maxRerolls}:${ownedSig}:${snap.choices.map((c) => `${c.kind}-${c.id}-${c.levelAfter}-${c.fusionHint ?? ""}`).join("|")}`;
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
     this.headingEl.textContent = "灵台顿悟 · 择一入道";
@@ -198,5 +205,13 @@ export class BambooSlipModal {
       btn.addEventListener("click", () => this.onPick(idx));
       this.cardsEl.appendChild(btn);
     });
+
+    this.footerEl.style.display = "flex";
+    if (snap.maxRerolls > 0) {
+      this.footerEl.innerHTML = `<button class="bamboo-reroll-btn" data-reroll ${snap.rerollsLeft > 0 ? "" : "disabled"}>逆天改命（R）· 剩 ${snap.rerollsLeft}/${snap.maxRerolls} 次</button>`;
+      this.footerEl.querySelector("[data-reroll]")?.addEventListener("click", () => this.onReroll?.());
+    } else {
+      this.footerEl.innerHTML = `<span class="bamboo-reroll-tip">可在洞府「道躯修行」淬炼「逆天改命」解锁重掷</span>`;
+    }
   }
 }

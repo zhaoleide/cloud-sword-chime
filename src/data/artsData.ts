@@ -1,9 +1,12 @@
 import type {
   ArtDefinition,
   ArtId,
+  CultivationBonuses,
   EncounterChoice,
   FusionId,
   FusionRecipe,
+  MeridianDefinition,
+  MeridianId,
   RelicDefinition,
   RelicId,
   RootDefinition,
@@ -619,3 +622,145 @@ export const MONSTER_CODEX: Array<{
   { id: "elite_warden", name: "墨甲妖统", tag: "精英", color: "#7C2419", desc: "持戟重装妖统，高概率蕴灵丹" },
   { id: "shadow_clone", name: "心魔幻影", tag: "心魔", color: "#565B6E", desc: "元婴劫中幻化的围杀分身" },
 ];
+
+export const MERIDIANS_DATA: MeridianDefinition[] = [
+  {
+    id: "meridian_heart",
+    name: "玄关道心",
+    tag: "气血",
+    color: "#B83B2A",
+    maxLevel: 8,
+    costs: [35, 55, 80, 110, 145, 185, 230, 280],
+    summary: "拓宽经脉气海，提升初始道心上限与局内升级道心成长。",
+    perRankLabel: "每重：道心上限 +12，每2重升级额外 +1 道心",
+  },
+  {
+    id: "meridian_edge",
+    name: "太白淬锋",
+    tag: "攻伐",
+    color: "#2B7A78",
+    maxLevel: 8,
+    costs: [40, 65, 95, 130, 170, 215, 265, 320],
+    summary: "千锤百炼本命剑锋，全面增强所有神通与拔剑伤害。",
+    perRankLabel: "每重：全伤 +4%",
+  },
+  {
+    id: "meridian_armor",
+    name: "玄武镇体",
+    tag: "护持",
+    color: "#C59B27",
+    maxLevel: 6,
+    costs: [45, 75, 110, 155, 205, 265],
+    summary: "罡气内敛护住要害，行进与入定皆享减伤与受击保护。",
+    perRankLabel: "每重：常驻减伤 +4%，受击无敌 +0.03s",
+  },
+  {
+    id: "meridian_swift",
+    name: "流云行脉",
+    tag: "身法",
+    color: "#3B7A62",
+    maxLevel: 6,
+    costs: [40, 70, 105, 145, 195, 250],
+    summary: "打通足底清风脉络，周旋妖潮更迅疾、施法节奏更紧凑。",
+    perRankLabel: "每重：移速 +3%，神通冷却 -2.5%",
+  },
+  {
+    id: "meridian_spring",
+    name: "青囊灵泉",
+    tag: "生息",
+    color: "#4E8B5F",
+    maxLevel: 6,
+    costs: [35, 60, 90, 130, 175, 225],
+    summary: "生机绵延不绝，走位持续微回春并强化蕴灵丹回复。",
+    perRankLabel: "每重：常驻回春 +0.35/s，丹药回复 +8%",
+  },
+  {
+    id: "meridian_sea",
+    name: "紫府识海",
+    tag: "悟道",
+    color: "#5B4B8A",
+    maxLevel: 6,
+    costs: [35, 60, 90, 130, 175, 225],
+    summary: "扩大神识灵觉，加快经验、灵气牵引与剑意蓄积。",
+    perRankLabel: "每重：经验 +5%，牵引 +8%，剑意蓄积 +5%",
+  },
+  {
+    id: "meridian_reroll",
+    name: "逆天改命",
+    tag: "气运",
+    color: "#9B6D1F",
+    maxLevel: 4,
+    costs: [50, 95, 155, 230],
+    summary: "突破选法时可重掷天机（快捷键 R），更易凑成合道演化。",
+    perRankLabel: "每重：每局重掷次数 +1",
+  },
+  {
+    id: "meridian_nirvana",
+    name: "涅槃护心",
+    tag: "绝处",
+    color: "#8E2920",
+    maxLevel: 2,
+    costs: [120, 280],
+    summary: "道心将碎时护住一点真灵，震退群妖、清弹并满蓄剑意再战。",
+    perRankLabel: "每重：每局起死回生 +1（恢复 45% 道心）",
+  },
+];
+
+export const MERIDIAN_IDS: MeridianId[] = MERIDIANS_DATA.map((m) => m.id);
+
+export const MAX_TOTAL_MERIDIAN_RANKS = MERIDIANS_DATA.reduce((sum, m) => sum + m.maxLevel, 0);
+
+export function createDefaultMeridians(): Record<MeridianId, number> {
+  return {
+    meridian_heart: 0,
+    meridian_edge: 0,
+    meridian_armor: 0,
+    meridian_swift: 0,
+    meridian_spring: 0,
+    meridian_sea: 0,
+    meridian_reroll: 0,
+    meridian_nirvana: 0,
+  };
+}
+
+export function getMeridianDef(id: MeridianId): MeridianDefinition {
+  return MERIDIANS_DATA.find((m) => m.id === id) ?? MERIDIANS_DATA[0];
+}
+
+export function computeCultivationBonuses(levels?: Partial<Record<MeridianId, number>>): CultivationBonuses {
+  const heart = Math.max(0, Math.min(8, Math.floor(Number(levels?.meridian_heart ?? 0) || 0)));
+  const edge = Math.max(0, Math.min(8, Math.floor(Number(levels?.meridian_edge ?? 0) || 0)));
+  const armor = Math.max(0, Math.min(6, Math.floor(Number(levels?.meridian_armor ?? 0) || 0)));
+  const swift = Math.max(0, Math.min(6, Math.floor(Number(levels?.meridian_swift ?? 0) || 0)));
+  const spring = Math.max(0, Math.min(6, Math.floor(Number(levels?.meridian_spring ?? 0) || 0)));
+  const sea = Math.max(0, Math.min(6, Math.floor(Number(levels?.meridian_sea ?? 0) || 0)));
+  const reroll = Math.max(0, Math.min(4, Math.floor(Number(levels?.meridian_reroll ?? 0) || 0)));
+  const nirvana = Math.max(0, Math.min(2, Math.floor(Number(levels?.meridian_nirvana ?? 0) || 0)));
+  const totalRanks = heart + edge + armor + swift + spring + sea + reroll + nirvana;
+  let realmTitle = "凡胎初成";
+  if (totalRanks >= MAX_TOTAL_MERIDIAN_RANKS) realmTitle = "太上仙体";
+  else if (totalRanks >= 34) realmTitle = "混元道躯";
+  else if (totalRanks >= 22) realmTitle = "金身无垢";
+  else if (totalRanks >= 12) realmTitle = "玉骨先天";
+  else if (totalRanks >= 5) realmTitle = "百脉俱通";
+
+  return {
+    totalRanks,
+    maxTotalRanks: MAX_TOTAL_MERIDIAN_RANKS,
+    realmTitle,
+    bonusMaxHp: heart * 12,
+    hpPerLevel: 3 + Math.floor(heart * 0.5),
+    damageBonus: edge * 0.04,
+    baseDamageReduction: armor * 0.04,
+    bonusInvulnSec: armor * 0.03,
+    moveSpeedBonus: swift * 0.03,
+    cooldownCut: swift * 0.025,
+    passiveRegenPerSec: spring * 0.35,
+    pillHealMult: 1 + spring * 0.08,
+    xpBonus: sea * 0.05,
+    magnetMult: 1 + sea * 0.08,
+    intentRateBonus: sea * 0.05,
+    rerollsPerRun: reroll,
+    revivesPerRun: nirvana,
+  };
+}

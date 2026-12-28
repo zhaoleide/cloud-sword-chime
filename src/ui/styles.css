@@ -350,14 +350,16 @@ body,
   background: linear-gradient(180deg, rgba(222, 215, 198, 0.0) 0%, rgba(28, 34, 36, 0.14) 100%);
   backdrop-filter: none;
   align-items: flex-end;
-  padding-bottom: 42px;
+  padding-bottom: 22px;
 }
 
 .menu-layout {
   width: min(1040px, 94vw);
-  max-height: 80vh;
+  height: min(648px, 91vh);
+  max-height: 91vh;
   display: grid;
   grid-template-columns: 0.92fr 1.18fr;
+  grid-template-rows: minmax(0, 1fr);
   gap: 24px;
   align-items: stretch;
 }
@@ -452,7 +454,8 @@ body,
   background: var(--paper-light);
   border: 1px solid var(--paper-border);
   border-radius: 6px;
-  padding: 20px 22px 24px;
+  padding: 16px 20px 18px;
+  height: 100%;
   max-height: 100%;
   min-height: 0;
   overflow-y: auto;
@@ -462,23 +465,24 @@ body,
   justify-content: space-between;
   align-items: center;
   border-bottom: 1px solid rgba(40, 38, 34, 0.15);
-  padding-bottom: 10px;
-  margin-bottom: 14px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
 }
 .tab-group {
   display: flex;
-  gap: 8px;
+  gap: 4px;
 }
 .tab-btn {
-  padding: 5px 12px;
+  padding: 5px 8px;
   border: 1px solid transparent;
   background: transparent;
   font-family: var(--font-serif);
-  font-size: 14px;
-  letter-spacing: 0.1em;
+  font-size: 13px;
+  letter-spacing: 0.06em;
   color: var(--ink-mid);
   cursor: pointer;
   border-radius: 4px;
+  white-space: nowrap;
 }
 .tab-btn.active {
   border-color: var(--cyan-jade);
@@ -492,16 +496,18 @@ body,
   font-weight: 600;
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .loadout-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  letter-spacing: 0.08em;
+  gap: 4px;
+  font-size: 12px;
+  letter-spacing: 0.03em;
   color: #2b3436;
-  padding: 6px 12px;
+  padding: 6px 10px;
   background: rgba(43, 122, 120, 0.08);
   border: 1px solid rgba(43, 122, 120, 0.25);
   border-radius: 4px;
@@ -1807,4 +1813,215 @@ body,
   .weapon-row {
     grid-template-columns: repeat(2, 1fr);
   }
+  .meridians-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ====== v3.2 周天道躯修行与逆天改命重掷 ====== */
+.cultivation-banner {
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, rgba(255, 251, 240, 0.92), rgba(242, 234, 214, 0.88));
+  border: 1px solid rgba(197, 155, 39, 0.48);
+  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cult-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cult-realm-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #23282c;
+  color: #f4d87c;
+  border: 1px solid rgba(197, 155, 39, 0.72);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  margin-right: 8px;
+}
+.cult-rank-text {
+  font-size: 13px;
+  color: var(--ink-dark);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.reset-cult-btn {
+  border-color: rgba(169, 50, 36, 0.42);
+  background: rgba(184, 59, 42, 0.08);
+  color: #8c2a1e;
+  white-space: nowrap;
+}
+.cult-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cult-stat-chip {
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: rgba(43, 122, 120, 0.08);
+  border: 1px solid rgba(43, 122, 120, 0.22);
+  font-size: 11px;
+  color: #1f4f4d;
+  font-variant-numeric: tabular-nums;
+}
+.meridians-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.meridian-card {
+  padding: 6px 9px;
+  background: rgba(255, 252, 246, 0.8);
+  border: 1px solid rgba(50, 46, 38, 0.18);
+  border-left: 3px solid var(--mcol, var(--cyan-jade));
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.meridian-card.is-max {
+  background: linear-gradient(155deg, rgba(255, 250, 232, 0.94), rgba(244, 232, 198, 0.9));
+  border-color: rgba(197, 155, 39, 0.62);
+  border-left-color: #c59b27;
+}
+.meridian-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.meridian-head .skill-seal-svg {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.meridian-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.meridian-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.meridian-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.meridian-tag {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--mcol, var(--cyan-jade));
+  color: var(--mcol, var(--cyan-jade));
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.meridian-lv-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.meridian-pips {
+  display: inline-flex;
+  gap: 3px;
+}
+.meridian-pip {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  border: 1px solid rgba(55, 50, 40, 0.34);
+  background: rgba(215, 208, 192, 0.45);
+}
+.meridian-pip.on {
+  background: var(--mcol, var(--cyan-jade));
+  border-color: var(--mcol, var(--cyan-jade));
+}
+.meridian-pip.on.gold {
+  background: #d4a62a;
+  border-color: #8c640d;
+}
+.meridian-lv {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.meridian-desc {
+  font-size: 10.8px;
+  color: var(--ink-mid);
+  line-height: 1.28;
+}
+.meridian-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.meridian-rate {
+  font-size: 10px;
+  color: #5c5342;
+  line-height: 1.25;
+  flex: 1;
+}
+.meridian-foot .mini-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  align-self: center;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+.bamboo-footer {
+  margin-top: 14px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.bamboo-reroll-btn {
+  padding: 8px 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(218, 178, 72, 0.85);
+  background: rgba(24, 28, 32, 0.86);
+  color: #f4d87c;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.bamboo-reroll-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: rgba(42, 48, 52, 0.94);
+}
+.bamboo-reroll-btn:disabled {
+  opacity: 0.55;
+  color: #c2b9a5;
+  border-color: rgba(160, 152, 134, 0.45);
+  cursor: not-allowed;
+}
+.bamboo-reroll-tip {
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(20, 24, 28, 0.58);
+  border: 1px solid rgba(244, 236, 218, 0.22);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: rgba(246, 240, 226, 0.94);
+  text-shadow: 0 1px 4px rgba(10, 12, 14, 0.65);
 }
