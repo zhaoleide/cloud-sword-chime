@@ -11,6 +11,7 @@ import {
 } from "../data/artsData";
 import { STAGES_DATA, WORLD_TIERS, getStageDef } from "../data/stagesData";
 import type { ArtId, PaceMode, RelicId, RootId, SaveData, StageId, WorldTier } from "../types";
+import { formatDamageNum, renderSkillIcon } from "./skillIcons";
 
 type CaveTab = "stages" | "roots" | "codex" | "records";
 
@@ -131,8 +132,9 @@ export class CaveAbodeMenu {
       const selected = save.selectedMainArt === wid;
       return `
         <button class="weapon-chip${selected ? " selected" : ""}" data-select-weapon="${wid}" style="--wcol:${w.color}">
-          <span class="weapon-chip-school">${badgeGlyph}</span>
+          ${renderSkillIcon(wid, { size: 24, color: w.color })}
           <span>${w.name}</span>
+          <span class="weapon-chip-school">${badgeGlyph}</span>
         </button>
       `;
     }).join("");
@@ -173,11 +175,14 @@ export class CaveAbodeMenu {
       const unlocked = save.unlockedFusions.includes(f.id);
       const sc = SCHOOL_META[f.school];
       return `
-        <div class="codex-item">
-          <div class="codex-title" style="color:${unlocked ? f.color : "#4d5254"}">
-            ${unlocked ? "已悟 · " : "待证 · "}《${f.name}》（${sc.name}）
+        <div class="codex-item codex-item-icon">
+          ${renderSkillIcon(f.id, { size: 30, color: f.color, golden: unlocked })}
+          <div class="codex-item-body">
+            <div class="codex-title" style="color:${unlocked ? f.color : "#4d5254"}">
+              ${unlocked ? "已悟 · " : "待证 · "}《${f.name}》（${sc.name}）
+            </div>
+            <div class="codex-desc">${f.description}</div>
           </div>
-          <div class="codex-desc">${f.description}</div>
         </div>
       `;
     }).join("");
@@ -186,7 +191,7 @@ export class CaveAbodeMenu {
       .map((id) => {
         const a = ARTS_DATA[id];
         const slot = a.slot === "main" ? "主" : a.slot === "sub" ? "辅" : "心";
-        return `<div class="codex-chip"><span class="art-dot" style="background:${a.color}"></span><span>${a.name}</span><span class="codex-slot">${slot}</span></div>`;
+        return `<div class="codex-chip codex-chip-icon" title="${a.summary}">${renderSkillIcon(id, { size: 22, color: a.color })}<span>${a.name}</span><span class="codex-slot">${slot}</span></div>`;
       })
       .join("");
 
@@ -200,16 +205,27 @@ export class CaveAbodeMenu {
         ? `<div class="codex-item"><div class="codex-desc">尚无渡劫留痕。入山一战，判词自归卷中。</div></div>`
         : save.records
             .slice(0, 8)
-            .map(
-              (rec) => `
+            .map((rec) => {
+              const mvpHtml =
+                rec.skillStats && rec.skillStats.length > 0
+                  ? `<div class="record-mvp-row">${rec.skillStats
+                      .slice(0, 3)
+                      .map(
+                        (st) =>
+                          `<span class="record-mvp-chip" title="${st.name} ${formatDamageNum(st.damage)}伤 (${st.sharePct.toFixed(1)}%)">${renderSkillIcon(st.id, { size: 16, color: st.color, golden: st.kind === "fusion" })}<span>${st.name}</span><em>${st.sharePct.toFixed(0)}%</em></span>`
+                      )
+                      .join("")}${rec.metrics ? `<span class="record-total-dmg">总伤 ${formatDamageNum(rec.metrics.totalDamage)}</span>` : ""}</div>`
+                  : "";
+              return `
           <div class="record-item">
             <div class="codex-title" style="color:${rec.outcome === "victory" ? "#2b7a78" : "#6c4844"}">
               ${rec.outcome === "victory" ? "飞升" : "归山"} · ${rec.stageName ?? "终南古观"}${rec.calamityLevel ? ` · 第${rec.calamityLevel}劫` : ""} · ${rec.realmName} · 斩妖 ${rec.kills}（+${rec.soulsEarned} 剑魄）
             </div>
             <div class="codex-desc">${rec.poem.join("")}</div>
+            ${mvpHtml}
           </div>
-        `
-            )
+        `;
+            })
             .join("");
 
     const bodyHtml =

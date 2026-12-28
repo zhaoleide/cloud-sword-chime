@@ -55,6 +55,7 @@ uniform float uTime;
 uniform float uArenaRadius;
 uniform float uGroundStyle;
 uniform float uRimStyle;
+uniform float uCombatCalm;
 uniform vec3 uBaseColor;
 uniform vec3 uSecondaryColor;
 uniform vec3 uAccentColor;
@@ -357,6 +358,12 @@ void main() {
                 + (1.0 - smoothstep(0.0, 0.68, abs(dist - 102.0)));
     col = mix(col, uSecondaryColor * 0.92, clamp(goldBand * 0.68 + rings * 0.72, 0.0, 0.85));
     allowGlow = max(goldBand * 0.45, rings * 0.38);
+  }
+
+  // Subtle combat ground calm so high-contrast VFX read effortlessly across all 12 realms
+  if (uCombatCalm > 0.01) {
+    col = mix(col, mix(uBaseColor, col, 0.72), uCombatCalm * 0.56);
+    allowGlow *= (1.0 - 0.30 * uCombatCalm);
   }
 
   // Dynamic fading ink splatters left by slain monsters and sword cleaves
@@ -687,9 +694,11 @@ void main() {
   vec3 col = uColor;
 
   if (uLayer < 0.5) {
+    // Translucent sumi under-disc grounds the Taiji field cleanly on both light jade and dark magma floors
+    float underWash = (1.0 - smoothstep(0.18, 0.99, r)) * 0.24;
     // Lower SDF Yin-Yang domain & radial sword-intent gauge arc
-    float outerRing = 1.0 - smoothstep(0.0, 0.025, abs(r - 0.92));
-    float innerRing = 1.0 - smoothstep(0.0, 0.022, abs(r - 0.60));
+    float outerRing = 1.0 - smoothstep(0.0, 0.028, abs(r - 0.92));
+    float innerRing = 1.0 - smoothstep(0.0, 0.024, abs(r - 0.60));
     float taijiR = 0.42;
     float rotAng = uTime * 0.55;
     mat2 rm = mat2(cos(rotAng), -sin(rotAng), sin(rotAng), cos(rotAng));
@@ -697,58 +706,66 @@ void main() {
     float tr = length(tp);
     float sCurve = 0.0;
     if (tr < taijiR) {
-      float halfC = (1.0 - smoothstep(0.0, 0.018, abs(length(tp - vec2(0.0, taijiR * 0.5)) - taijiR * 0.5))) * step(0.0, tp.x)
-                  + (1.0 - smoothstep(0.0, 0.018, abs(length(tp - vec2(0.0, -taijiR * 0.5)) - taijiR * 0.5))) * step(tp.x, 0.0);
-      float eye1 = 1.0 - smoothstep(0.045, 0.065, length(tp - vec2(0.0, taijiR * 0.5)));
-      float eye2 = 1.0 - smoothstep(0.045, 0.065, length(tp - vec2(0.0, -taijiR * 0.5)));
-      float sideFill = (1.0 - smoothstep(-0.02, 0.02, tp.x)) * 0.14;
-      sCurve = halfC * 0.72 + eye1 * 0.85 + eye2 * 0.85 + sideFill;
+      float halfC = (1.0 - smoothstep(0.0, 0.020, abs(length(tp - vec2(0.0, taijiR * 0.5)) - taijiR * 0.5))) * step(0.0, tp.x)
+                  + (1.0 - smoothstep(0.0, 0.020, abs(length(tp - vec2(0.0, -taijiR * 0.5)) - taijiR * 0.5))) * step(tp.x, 0.0);
+      float eye1 = 1.0 - smoothstep(0.045, 0.068, length(tp - vec2(0.0, taijiR * 0.5)));
+      float eye2 = 1.0 - smoothstep(0.045, 0.068, length(tp - vec2(0.0, -taijiR * 0.5)));
+      float sideFill = (1.0 - smoothstep(-0.02, 0.02, tp.x)) * 0.16;
+      sCurve = halfC * 0.80 + eye1 * 0.92 + eye2 * 0.92 + sideFill;
     }
-    float taijiRim = 1.0 - smoothstep(0.0, 0.02, abs(tr - taijiR));
+    float taijiRim = 1.0 - smoothstep(0.0, 0.024, abs(tr - taijiR));
 
-    // Diegetic 0..100% sword intent arc around ring r=0.77
+    // Diegetic 0..100% sword intent arc around ring r=0.77 with dark sumi halo border
     float normAng = fract((ang + 3.14159265) / 6.2831853);
     float arcMask = step(normAng, uIntent);
-    float arcBand = 1.0 - smoothstep(0.01, 0.048, abs(r - 0.77));
-    float arcBg = arcBand * 0.14;
-    float arcFg = arcBand * arcMask * (uIntent >= 0.99 ? 1.05 : 0.85);
-
-    ink = outerRing * 0.42 + innerRing * 0.34 + taijiRim * 0.52 + sCurve * 0.7 + arcBg + arcFg;
-    float glowBoost = arcFg > 0.3 ? (uIntent >= 0.99 ? 1.18 : 1.02) : 0.92;
-    col = mix(uColor, vec3(0.88, 0.95, 0.93), arcFg * 0.28) * glowBoost;
+    float arcHalo = 1.0 - smoothstep(0.028, 0.072, abs(r - 0.77));
+    float arcBand = 1.0 - smoothstep(0.010, 0.046, abs(r - 0.77));
+    float arcBg = arcBand * 0.20;
+    float arcFg = arcBand * arcMask * (uIntent >= 0.99 ? 1.02 : 0.88);
+    float strokeMask = clamp(outerRing * 0.56 + innerRing * 0.44 + taijiRim * 0.66 + sCurve * 0.82 + arcBg + arcFg, 0.0, 1.0);
+    vec3 sumiBase = vec3(0.05, 0.08, 0.10);
+    vec3 lineCol = mix(uColor * 0.88, vec3(0.88, 0.92, 0.82), arcFg * (uIntent >= 0.99 ? 0.34 : 0.16));
+    col = mix(sumiBase, lineCol, smoothstep(0.18, 0.66, strokeMask));
+    ink = max(underWash + arcHalo * 0.22, strokeMask * 0.92);
 
     // 《周天星斗大阵》 deep ink-indigo dome wash + 28-mansion constellations
     if (uStarry > 0.01) {
-      float dome = (1.0 - smoothstep(0.18, 0.98, r)) * 0.54;
+      float dome = (1.0 - smoothstep(0.18, 0.98, r)) * 0.60;
       float starAngle = ang + uTime * 0.16;
       float slot28 = abs(sin(starAngle * 14.0));
       float mansionDots = (1.0 - smoothstep(0.0, 0.022, abs(r - 0.84))) * smoothstep(0.92, 0.99, slot28);
       float midDots = (1.0 - smoothstep(0.0, 0.024, abs(r - 0.68))) * smoothstep(0.93, 0.995, abs(sin((starAngle + 0.18) * 7.0)));
-      float orbits = (1.0 - smoothstep(0.0, 0.012, abs(r - 0.84))) * 0.55 + (1.0 - smoothstep(0.0, 0.012, abs(r - 0.68))) * 0.42 + (1.0 - smoothstep(0.0, 0.014, abs(r - 0.48))) * 0.35;
+      float orbits = (1.0 - smoothstep(0.0, 0.012, abs(r - 0.84))) * 0.58 + (1.0 - smoothstep(0.0, 0.012, abs(r - 0.68))) * 0.44 + (1.0 - smoothstep(0.0, 0.014, abs(r - 0.48))) * 0.36;
       float starLine = (1.0 - smoothstep(0.0, 0.014, abs(sin(starAngle * 3.5)))) * (1.0 - smoothstep(0.82, 0.90, r)) * smoothstep(0.42, 0.52, r);
-      vec3 nightCol = mix(vec3(0.06, 0.10, 0.22), vec3(0.96, 0.82, 0.42), clamp(orbits * 0.5 + starLine * 0.72 + (mansionDots + midDots) * 1.4, 0.0, 1.0));
-      col = mix(col, nightCol * (1.0 + (mansionDots + midDots) * 0.45), uStarry);
-      ink = max(ink, (dome + orbits * 0.48 + starLine * 0.4 + (mansionDots + midDots) * 1.25) * uStarry);
+      vec3 nightCol = mix(vec3(0.04, 0.08, 0.18), vec3(0.92, 0.74, 0.30), clamp(orbits * 0.54 + starLine * 0.76 + (mansionDots + midDots) * 1.25, 0.0, 1.0));
+      col = mix(col, nightCol, uStarry);
+      ink = max(ink, (dome + orbits * 0.52 + starLine * 0.44 + (mansionDots + midDots) * 1.2) * uStarry);
     }
   } else {
-    // Upper floating Bagua trigram dashes rotating slowly counter-clockwise
-    float ringBand = 1.0 - smoothstep(0.04, 0.085, abs(r - 0.82));
+    // Upper floating Bagua trigram dashes with dark sumi halo so gold/cyan reads over white-jade & stone
+    float ringBand = 1.0 - smoothstep(0.04, 0.095, abs(r - 0.82));
     float seg = floor((ang + 3.14159265) / (6.2831853 / 8.0));
     float localA = fract((ang + 3.14159265) / (6.2831853 / 8.0));
     float trigramMask = step(0.18, localA) * step(localA, 0.82);
-    float bar1 = 1.0 - smoothstep(0.0, 0.016, abs(r - 0.88));
-    float bar2 = (1.0 - smoothstep(0.0, 0.016, abs(r - 0.82))) * (mod(seg, 2.0) < 0.5 ? 1.0 : step(0.08, abs(localA - 0.5)));
-    float bar3 = (1.0 - smoothstep(0.0, 0.016, abs(r - 0.76))) * (mod(seg, 3.0) < 0.5 ? 1.0 : step(0.08, abs(localA - 0.5)));
+    float bar1 = 1.0 - smoothstep(0.0, 0.018, abs(r - 0.88));
+    float bar2 = (1.0 - smoothstep(0.0, 0.018, abs(r - 0.82))) * (mod(seg, 2.0) < 0.5 ? 1.0 : step(0.08, abs(localA - 0.5)));
+    float bar3 = (1.0 - smoothstep(0.0, 0.018, abs(r - 0.76))) * (mod(seg, 3.0) < 0.5 ? 1.0 : step(0.08, abs(localA - 0.5)));
+    float halo1 = 1.0 - smoothstep(0.012, 0.036, abs(r - 0.88));
+    float halo2 = (1.0 - smoothstep(0.012, 0.036, abs(r - 0.82))) * (mod(seg, 2.0) < 0.5 ? 1.0 : step(0.05, abs(localA - 0.5)));
+    float halo3 = (1.0 - smoothstep(0.012, 0.036, abs(r - 0.76))) * (mod(seg, 3.0) < 0.5 ? 1.0 : step(0.05, abs(localA - 0.5)));
+    float bars = clamp((bar1 + bar2 + bar3) * trigramMask, 0.0, 1.0);
+    float halos = clamp((halo1 + halo2 + halo3) * trigramMask, 0.0, 1.0);
     float extraStars = uStarry > 0.01
       ? (1.0 - smoothstep(0.0, 0.025, abs(r - 0.94))) * smoothstep(0.90, 0.99, abs(sin((ang - uTime * 0.25) * 6.0))) * 1.15
       : 0.0;
-    ink = (bar1 + bar2 + bar3) * trigramMask * 0.88 + ringBand * 0.06 + extraStars * uStarry;
-    col = mix(uColor, vec3(1.06, 0.88, 0.42), uStarry * 0.65) * (0.92 + uIntent * 0.22);
+    ink = max(halos * 0.72 + ringBand * 0.14, bars * 0.94 + extraStars * uStarry);
+    vec3 fgCol = mix(uColor * 0.90, vec3(0.94, 0.76, 0.30), uStarry * 0.68);
+    col = mix(vec3(0.05, 0.07, 0.09), fgCol, clamp(bars * 1.15 + extraStars * uStarry, 0.0, 1.0));
   }
 
   float alpha = clamp(ink * uOpacity, 0.0, 0.96);
   if (alpha < 0.01) discard;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(min(col, vec3(1.04)), alpha);
 }
 `;
 
@@ -775,25 +792,26 @@ void main() {
 
   float halfSpan = uArcSpan * 0.5;
   float angMask = 1.0 - smoothstep(halfSpan - 0.30, halfSpan + 0.08, abs(ang));
-  // Double-layer calligraphic dry-brush sweep (飞白 + 鎏金锋刃)
-  float thickness = mix(0.012, uIsFull > 0.5 ? 0.165 : 0.125, angMask * angMask) * (0.58 + 0.42 * uLife);
+  // Double-layer calligraphic dry-brush sweep (浓墨外鞘 + 饱和中锋 + 锐利剑芒)
+  float thickness = mix(0.016, uIsFull > 0.5 ? 0.175 : 0.135, angMask * angMask) * (0.58 + 0.42 * uLife);
   float radCenter = 0.68 + (1.0 - uLife) * 0.24;
   float distToBlade = abs(r - radCenter);
   float dryBrush = fbm(vec2(ang * 13.0, r * 20.0 + uLife * 2.8));
-  float bristle = smoothstep(0.24, 0.76, dryBrush);
-  float blade = (1.0 - smoothstep(thickness * 0.10, thickness, distToBlade)) * angMask;
-  blade *= mix(0.38, 1.0, bristle);
+  float bristle = smoothstep(0.20, 0.72, dryBrush);
 
-  float trailOuter = (1.0 - smoothstep(0.0, thickness * 1.45, abs(r - (radCenter - 0.08)))) * angMask * 0.38 * bristle;
-  float core = (1.0 - smoothstep(0.0, thickness * 0.32, distToBlade)) * angMask;
+  float outerSheath = (1.0 - smoothstep(thickness * 0.58, thickness * 1.38, distToBlade)) * angMask;
+  float midBlade = (1.0 - smoothstep(thickness * 0.16, thickness * 0.78, distToBlade)) * angMask * mix(0.55, 1.0, bristle);
+  float trailOuter = (1.0 - smoothstep(0.0, thickness * 1.60, abs(r - (radCenter - 0.08)))) * angMask * 0.42 * bristle;
+  float core = (1.0 - smoothstep(0.0, thickness * 0.16, distToBlade)) * angMask;
 
-  vec3 inkEdge = mix(vec3(0.03, 0.08, 0.10), uColor * 0.78, 0.56);
-  vec3 coreCol = uIsFull > 0.5 ? vec3(1.18, 1.04, 0.68) : vec3(0.96, 1.06, 1.04);
-  vec3 col = mix(inkEdge, uColor * 1.08, trailOuter);
-  col = mix(col, coreCol, core * (uIsFull > 0.5 ? 0.90 : 0.72));
-  float alpha = clamp((blade + trailOuter * 0.72) * smoothstep(0.0, 0.26, uLife) * 0.96, 0.0, 0.98);
+  vec3 inkSheath = vec3(0.04, 0.07, 0.09);
+  vec3 bladePigment = uIsFull > 0.5 ? vec3(0.86, 0.60, 0.12) : uColor * 0.90;
+  vec3 coreCol = uIsFull > 0.5 ? vec3(1.04, 0.92, 0.56) : vec3(0.92, 1.02, 0.98);
+  vec3 col = mix(inkSheath, bladePigment, clamp(midBlade * 1.15 + trailOuter * 0.55, 0.0, 1.0));
+  col = mix(col, coreCol, core * (uIsFull > 0.5 ? 0.92 : 0.76));
+  float alpha = clamp(max(outerSheath * 0.80, midBlade * 0.98 + trailOuter * 0.65) * smoothstep(0.0, 0.24, uLife), 0.0, 0.98);
   if (alpha < 0.01) discard;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(min(col, vec3(1.06)), alpha);
 }
 `;
 
@@ -819,90 +837,99 @@ void main() {
   if (uMotif < 0.5) {
     // 0: Storm-ink warning seal with jagged rim & shrinking strike ring
     float jag = sin(ang * 14.0 + uTime * 6.0) * 0.02;
+    float rimHalo = 1.0 - smoothstep(0.022, 0.068, abs(r - (0.90 + jag)));
     float rim = (1.0 - smoothstep(0.0, 0.036, abs(r - (0.90 + jag)))) * brushNoise;
     float growing = 1.0 - smoothstep(0.0, 0.026, abs(r - mix(0.16, 0.90, uProgress)));
     float runes = step(0.42, sin(ang * 8.0 + uTime * 1.4)) * (1.0 - smoothstep(0.0, 0.024, abs(r - 0.76)));
-    float fill = (uTriggered > 0.5) ? (1.0 - smoothstep(0.0, 0.95, r)) * 0.36 : uProgress * 0.09 * (1.0 - r * 0.45);
-    alpha = clamp(rim * 0.68 + growing * 0.52 + runes * 0.36 + fill, 0.0, 0.76);
-    vec3 baseCol = mix(vec3(0.24, 0.25, 0.36), uColor * 0.76, 0.55);
-    col = mix(baseCol, vec3(0.86, 0.76, 0.52), runes * 0.55 + (uTriggered > 0.5 ? 0.32 : 0.0));
+    float fill = (uTriggered > 0.5) ? (1.0 - smoothstep(0.0, 0.95, r)) * 0.42 : uProgress * 0.14 * (1.0 - r * 0.35);
+    alpha = clamp(max(rimHalo * 0.62, rim * 0.80 + growing * 0.62 + runes * 0.46 + fill), 0.0, 0.84);
+    vec3 baseCol = mix(vec3(0.07, 0.06, 0.11), uColor * 0.80, clamp(rim * 0.6 + growing * 0.5, 0.0, 1.0));
+    col = mix(baseCol, vec3(0.90, 0.76, 0.44), runes * 0.62 + (uTriggered > 0.5 ? 0.30 : 0.0));
   } else if (uMotif < 1.5) {
     // 1: Taiji Spring — rippling celadon-jade water rings & twin qi droplets
     float waveA = 1.0 - smoothstep(0.0, 0.035, abs(r - fract(uTime * 0.28)));
     float waveB = 1.0 - smoothstep(0.0, 0.032, abs(r - fract(uTime * 0.28 + 0.5)));
-    float outerRim = 1.0 - smoothstep(0.0, 0.035, abs(r - 0.90));
+    float outerHalo = 1.0 - smoothstep(0.020, 0.065, abs(r - 0.90));
+    float outerRim = 1.0 - smoothstep(0.0, 0.034, abs(r - 0.90));
     float d1 = 1.0 - smoothstep(0.06, 0.14, length(p - vec2(cos(uTime * 1.3), sin(uTime * 1.3)) * 0.36));
     float d2 = 1.0 - smoothstep(0.06, 0.14, length(p - vec2(-cos(uTime * 1.3), -sin(uTime * 1.3)) * 0.36));
-    float pool = (1.0 - smoothstep(0.0, 0.92, r)) * 0.22;
-    alpha = clamp((waveA + waveB) * 0.38 + outerRim * 0.52 + (d1 + d2) * 0.65 + pool, 0.0, 0.74);
-    col = mix(uColor * 0.78, vec3(0.80, 0.94, 0.90), d1 * 0.45 + d2 * 0.45 + waveA * 0.25);
+    float pool = (1.0 - smoothstep(0.0, 0.92, r)) * 0.28;
+    alpha = clamp(max(outerHalo * 0.58, (waveA + waveB) * 0.46 + outerRim * 0.66 + (d1 + d2) * 0.72 + pool), 0.0, 0.82);
+    vec3 back = mix(vec3(0.05, 0.11, 0.11), uColor * 0.84, clamp(waveA + waveB + outerRim * 0.85, 0.0, 1.0));
+    col = mix(back, vec3(0.76, 0.92, 0.88), d1 * 0.5 + d2 * 0.5 + waveA * 0.2);
   } else if (uMotif < 2.5) {
     // 2: Bamboo Wind Vortex — 3-arm logarithmic spiral + swirling bamboo-leaf slivers
     float spiral = sin(ang * 3.0 - r * 11.0 + uTime * 3.2);
-    float arms = smoothstep(0.38, 0.92, spiral) * (1.0 - smoothstep(0.65, 0.96, r)) * smoothstep(0.08, 0.26, r);
+    float arms = smoothstep(0.36, 0.90, spiral) * (1.0 - smoothstep(0.65, 0.96, r)) * smoothstep(0.08, 0.26, r);
     float leafAng = ang + uTime * 2.1;
     float leaves = step(0.82, cos(leafAng * 5.0)) * (1.0 - smoothstep(0.0, 0.06, abs(r - (0.56 + 0.18 * sin(uTime * 1.8)))));
-    float rim = (1.0 - smoothstep(0.0, 0.03, abs(r - 0.90))) * 0.38;
-    alpha = clamp(arms * 0.68 + leaves * 0.72 + rim, 0.0, 0.78);
-    col = mix(vec3(0.14, 0.34, 0.26), vec3(0.62, 0.86, 0.72), arms * 0.45 + leaves * 0.6);
+    float rim = (1.0 - smoothstep(0.0, 0.032, abs(r - 0.90))) * 0.56;
+    float back = (1.0 - smoothstep(0.18, 0.95, r)) * 0.26;
+    alpha = clamp(max(back, arms * 0.74 + leaves * 0.78 + rim), 0.0, 0.84);
+    col = mix(vec3(0.05, 0.13, 0.10), vec3(0.56, 0.84, 0.68), clamp(arms * 0.65 + leaves * 0.82, 0.0, 1.0));
   } else if (uMotif < 3.5) {
     // 3: Sword Stele — octagonal carved border + central ancient sword silhouette + charge arc
     float octR = max(abs(p.x) + abs(p.y) * 0.414, max(abs(p.y) + abs(p.x) * 0.414, max(abs(p.x), abs(p.y)) * 1.08));
-    float octRim = (1.0 - smoothstep(0.0, 0.035, abs(octR - 0.86))) * brushNoise;
+    float octRim = (1.0 - smoothstep(0.0, 0.036, abs(octR - 0.86))) * brushNoise;
+    float octHalo = 1.0 - smoothstep(0.022, 0.068, abs(octR - 0.86));
     float blade = (1.0 - smoothstep(0.02, 0.075, abs(p.x))) * (1.0 - smoothstep(0.1, 0.56, abs(p.y)));
     float guard = (1.0 - smoothstep(0.02, 0.05, abs(p.y + 0.22))) * (1.0 - smoothstep(0.05, 0.26, abs(p.x)));
     float normAng = fract((ang + 3.14159265) / 6.2831853);
-    float arc = step(normAng, uProgress) * (1.0 - smoothstep(0.0, 0.042, abs(r - 0.72)));
-    float slab = (1.0 - smoothstep(0.0, 0.88, octR)) * 0.14;
-    alpha = clamp(octRim * 0.65 + (blade + guard) * 0.78 + arc * 0.82 + slab, 0.0, 0.82);
-    col = mix(vec3(0.32, 0.21, 0.13), vec3(0.92, 0.74, 0.38), arc * 0.75 + blade * 0.35 + guard * 0.4);
+    float arc = step(normAng, uProgress) * (1.0 - smoothstep(0.0, 0.044, abs(r - 0.72)));
+    float slab = (1.0 - smoothstep(0.0, 0.88, octR)) * 0.26;
+    alpha = clamp(max(octHalo * 0.62, octRim * 0.76 + (blade + guard) * 0.82 + arc * 0.88 + slab), 0.0, 0.88);
+    col = mix(vec3(0.10, 0.07, 0.04), vec3(0.88, 0.68, 0.28), clamp(arc * 0.82 + blade * 0.55 + guard * 0.6 + octRim * 0.4, 0.0, 1.0));
   } else if (uMotif < 4.5) {
     // 4: Frost Lotus — 6-petal crystalline ice lotus & frost veins
     float petalEdge = 0.52 + 0.34 * abs(cos(ang * 3.0));
     float petals = (1.0 - smoothstep(petalEdge - 0.07, petalEdge + 0.02, r)) * smoothstep(0.1, 0.26, r);
-    float petalOutline = 1.0 - smoothstep(0.0, 0.035, abs(r - petalEdge));
+    float petalOutline = 1.0 - smoothstep(0.0, 0.036, abs(r - petalEdge));
     float veins = step(0.94, abs(cos(ang * 3.0))) * (1.0 - smoothstep(0.12, 0.85, r));
     float innerCore = 1.0 - smoothstep(0.05, 0.20, r);
-    float chargeRing = step(fract((ang + 3.14159265) / 6.2831853), uProgress) * (1.0 - smoothstep(0.0, 0.032, abs(r - 0.90)));
-    alpha = clamp(petals * 0.28 + petalOutline * 0.75 + veins * 0.48 + innerCore * (0.35 + uProgress * 0.5) + chargeRing * 0.72, 0.0, 0.82);
-    col = mix(vec3(0.28, 0.52, 0.72), vec3(0.86, 0.95, 1.0), petalOutline * 0.5 + innerCore * 0.65 + uProgress * 0.25);
+    float chargeRing = step(fract((ang + 3.14159265) / 6.2831853), uProgress) * (1.0 - smoothstep(0.0, 0.034, abs(r - 0.90)));
+    float back = (1.0 - smoothstep(0.16, 0.94, r)) * 0.28;
+    alpha = clamp(max(back, petals * 0.40 + petalOutline * 0.82 + veins * 0.54 + innerCore * (0.42 + uProgress * 0.48) + chargeRing * 0.78), 0.0, 0.88);
+    col = mix(vec3(0.07, 0.14, 0.24), vec3(0.76, 0.90, 0.98), clamp(petalOutline * 0.65 + veins * 0.35 + innerCore * 0.78 + chargeRing * 0.55, 0.0, 1.0));
   } else if (uMotif < 5.5) {
-    // 5: Scorched Fire Pool / Frost Nova — organic FBM burning ink blot (NO hard circle!)
+    // 5: Scorched Fire Pool — thick charred-sumi border + organic FBM burning ink blot (pops on lava & paper!)
     float n = fbm(p * 3.6 + vec2(uTime * 0.28, -uTime * 0.22));
-    float blot = 1.0 - smoothstep(0.32, 0.88, r + (n - 0.5) * 0.46);
-    float emberRim = (1.0 - smoothstep(0.0, 0.12, abs(r + (n - 0.5) * 0.44 - 0.64))) * smoothstep(0.2, 0.6, n);
-    float core = (1.0 - smoothstep(0.0, 0.52, r)) * smoothstep(0.35, 0.85, n);
-    alpha = clamp(blot * 0.46 + emberRim * 0.74 + core * 0.34, 0.0, 0.78);
-    vec3 charCol = mix(vec3(0.16, 0.08, 0.06), uColor * 0.92, emberRim * 0.8 + core * 0.5);
-    col = mix(charCol, vec3(0.96, 0.64, 0.32), core * 0.55);
+    float blot = 1.0 - smoothstep(0.30, 0.90, r + (n - 0.5) * 0.44);
+    float darkRim = (1.0 - smoothstep(0.04, 0.20, abs(r + (n - 0.5) * 0.42 - 0.70)));
+    float emberRim = (1.0 - smoothstep(0.0, 0.11, abs(r + (n - 0.5) * 0.42 - 0.62))) * smoothstep(0.18, 0.62, n);
+    float core = (1.0 - smoothstep(0.0, 0.52, r)) * smoothstep(0.32, 0.82, n);
+    alpha = clamp(max(darkRim * 0.76, blot * 0.58 + emberRim * 0.84 + core * 0.48), 0.0, 0.88);
+    vec3 charCol = mix(vec3(0.06, 0.03, 0.03), uColor * 0.92, clamp(emberRim * 0.90 + core * 0.65, 0.0, 1.0));
+    col = mix(charCol, vec3(0.98, 0.68, 0.22), core * 0.68);
   } else if (uMotif < 6.5) {
-    // 6: Thunder Pond — billowing storm ink pool + octagonal lattice + writhing violet-gold arcs
+    // 6: Thunder Pond — deep indigo-sumi base + bold rim + writhing violet-gold arcs
     float octR = max(abs(p.x) * 0.707 + abs(p.y) * 0.707, max(abs(p.x), abs(p.y)));
     float n = fbm(p * 4.2 + vec2(uTime * 0.4, -uTime * 0.3));
+    float rimHalo = 1.0 - smoothstep(0.025, 0.095, abs(octR - 0.86));
     float rim = (1.0 - smoothstep(0.0, 0.042, abs(octR - 0.86))) * brushNoise;
     float grid = (1.0 - smoothstep(0.0, 0.024, abs(sin(p.x * 10.0)))) + (1.0 - smoothstep(0.0, 0.024, abs(sin(p.y * 10.0))));
     float arc1 = 1.0 - smoothstep(0.0, 0.055, abs(sin(ang * 4.0 + r * 10.0 - uTime * 11.0 + n * 2.2)));
     float arc2 = 1.0 - smoothstep(0.0, 0.042, abs(sin(ang * 3.0 - r * 12.0 + uTime * 8.5)));
     float mask = 1.0 - smoothstep(0.72, 0.92, octR);
-    float cloud = (0.28 + 0.32 * n) * mask;
-    alpha = clamp(rim * 0.82 + (grid * 0.16 + arc1 * 0.68 + arc2 * 0.48) * mask + cloud, 0.0, 0.88);
-    vec3 stormBase = mix(vec3(0.10, 0.08, 0.22), vec3(0.56, 0.42, 0.94), arc1 * 0.65 + rim * 0.35);
-    col = mix(stormBase, vec3(1.12, 1.02, 1.24), max(arc1, arc2) * 0.42);
+    float cloud = (0.40 + 0.30 * n) * mask;
+    alpha = clamp(max(rimHalo * 0.80, rim * 0.90 + (grid * 0.18 + arc1 * 0.74 + arc2 * 0.56) * mask + cloud), 0.0, 0.92);
+    vec3 stormBase = mix(vec3(0.05, 0.04, 0.12), vec3(0.52, 0.34, 0.88), clamp(arc1 * 0.75 + rim * 0.48, 0.0, 1.0));
+    col = mix(stormBase, vec3(0.96, 0.88, 1.04), max(arc1, arc2) * 0.54);
   } else {
-    // 7: Qimen Luopan Pull Vortex / Array Pillar — deep ink-gold gravity well
+    // 7: Qimen Luopan Pull Vortex / Array Pillar — deep ink-gold gravity well with strong outer border
     float sp = sin(ang * 6.0 + r * 16.0 - uTime * 6.2);
-    float rays = smoothstep(0.45, 0.94, sp) * (1.0 - smoothstep(0.58, 0.98, r));
-    float ringA = 1.0 - smoothstep(0.0, 0.032, abs(r - 0.88));
-    float ringB = 1.0 - smoothstep(0.0, 0.026, abs(r - 0.56));
-    float well = (1.0 - smoothstep(0.0, 0.42, r)) * 0.58;
+    float rays = smoothstep(0.42, 0.92, sp) * (1.0 - smoothstep(0.58, 0.98, r));
+    float ringHalo = 1.0 - smoothstep(0.022, 0.082, abs(r - 0.88));
+    float ringA = 1.0 - smoothstep(0.0, 0.034, abs(r - 0.88));
+    float ringB = 1.0 - smoothstep(0.0, 0.028, abs(r - 0.56));
+    float well = (1.0 - smoothstep(0.0, 0.46, r)) * 0.68;
     float core = 1.0 - smoothstep(0.04, 0.18, r);
-    alpha = clamp(rays * 0.68 + ringA * 0.78 + ringB * 0.6 + well + core * 0.5, 0.0, 0.90);
-    vec3 base = mix(uColor * 0.84, vec3(0.08, 0.06, 0.04), well * 0.82);
-    col = mix(base, vec3(1.10, 0.90, 0.44), ringA * 0.48 + rays * 0.56 + core * 0.35);
+    alpha = clamp(max(ringHalo * 0.82, rays * 0.74 + ringA * 0.86 + ringB * 0.68 + well + core * 0.56), 0.0, 0.94);
+    vec3 base = mix(vec3(0.06, 0.05, 0.04), uColor * 0.86, clamp(rays * 0.7 + ringA * 0.5 + ringB * 0.5, 0.0, 1.0));
+    col = mix(base, vec3(0.98, 0.82, 0.32), clamp(ringA * 0.58 + rays * 0.56 + core * 0.48, 0.0, 1.0));
   }
 
   if (alpha < 0.01) discard;
-  gl_FragColor = vec4(min(col, vec3(1.0)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.02)), alpha);
 }
 `;
 
@@ -1108,14 +1135,17 @@ uniform float uOpacity;
 varying vec2 vUv;
 void main() {
   float dx = abs(vUv.x - 0.5) * 2.0;
-  float core = 1.0 - smoothstep(0.0, 0.28, dx);
-  float halo = (1.0 - smoothstep(0.08, 1.0, dx));
+  float outer = 1.0 - smoothstep(0.45, 1.0, dx);
+  float mid = 1.0 - smoothstep(0.18, 0.68, dx);
+  float core = 1.0 - smoothstep(0.0, 0.22, dx);
   // Soft fade into sky at top (vUv.y=0) and bright hot tip at ground (vUv.y=1)
-  float lenFade = smoothstep(0.0, 0.22, vUv.y) * (0.82 + 0.40 * smoothstep(0.70, 1.0, vUv.y));
-  vec3 col = mix(uColor * 1.04, vec3(1.22, 1.18, 1.06), core * 0.92);
-  float alpha = (core * 0.96 + halo * 0.56) * lenFade * uOpacity;
+  float lenFade = smoothstep(0.0, 0.20, vUv.y) * (0.84 + 0.26 * smoothstep(0.70, 1.0, vUv.y));
+  vec3 edgeInk = vec3(0.06, 0.04, 0.14);
+  vec3 col = mix(edgeInk, uColor * 0.90, mid);
+  col = mix(col, vec3(1.02, 0.96, 0.88), core * 0.90);
+  float alpha = max(outer * 0.62, mid * 0.92 + core * 0.96) * lenFade * uOpacity;
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.24)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.08)), clamp(alpha, 0.0, 0.98));
 }
 `;
 
@@ -1204,22 +1234,23 @@ void main() {
   float rim = pow(clamp(1.0 - abs(vNormalDir.z), 0.0, 1.0), 1.4);
   float sheen = 0.55 + 0.45 * vNormalDir.y + 0.25 * abs(vNormalDir.x);
 
-  // Dark sumi spine -> jade/cyan steel blade -> antique brass-gold guard & rune veins
-  vec3 steel = mix(vec3(0.08, 0.14, 0.16), vTint * (0.98 + isColossal * 0.24), clamp(rim * 0.85 + 0.32, 0.0, 1.0));
-  vec3 bladeCol = mix(steel, vec3(1.12, 1.18, 1.14), (1.0 - spine) * 0.38 + isTipEdge * 0.42);
+  // Bold dark sumi fuller & edge outline -> saturated jade/cyan steel blade -> antique brass-gold guard
+  vec3 steel = mix(vec3(0.05, 0.09, 0.11), vTint * (0.86 + isColossal * 0.18), clamp(rim * 0.72 + 0.28, 0.0, 1.0));
+  vec3 bladeCol = mix(steel, vec3(0.92, 0.98, 0.96), (1.0 - spine) * 0.22 + isTipEdge * 0.28);
+  bladeCol = mix(vec3(0.04, 0.06, 0.08), bladeCol, smoothstep(0.04, 0.26, abs(vNormalDir.z)));
   float rune = step(0.62, sin(y * 14.0 + uTime * 3.0 + seed * 5.0)) * spine * (1.0 - isGuardOrHilt);
-  bladeCol += mix(vTint, vec3(1.22, 0.98, 0.48), isColossal * 0.78) * (rune * 0.35 + impactGlow * 0.52);
+  bladeCol += mix(vTint * 0.85, vec3(0.98, 0.80, 0.34), isColossal * 0.78) * (rune * 0.36 + impactGlow * 0.38);
 
-  vec3 brass = mix(vec3(0.28, 0.20, 0.09), vec3(1.08, 0.86, 0.38), sheen * 0.82);
+  vec3 brass = mix(vec3(0.20, 0.13, 0.05), vec3(0.94, 0.72, 0.26), sheen * 0.82);
   vec3 col = mix(bladeCol, brass, isGuardOrHilt);
   if (isColossal > 0.5) {
     float goldVein = (1.0 - smoothstep(0.0, 0.06, abs(fbm(vec2(vLocalPos.x * 12.0, y * 4.5)) - 0.5))) * (1.0 - isGuardOrHilt);
-    col = mix(col, vec3(1.24, 1.02, 0.48), goldVein * 0.65);
+    col = mix(col, vec3(1.00, 0.82, 0.34), goldVein * 0.68);
   }
 
-  float alpha = smoothstep(0.0, 0.24, lifeRatio) * 0.96;
+  float alpha = smoothstep(0.0, 0.24, lifeRatio) * 0.98;
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.26)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
 }
 `;
 
@@ -1245,14 +1276,16 @@ void main() {
   float across = abs(vUv.x - 0.5) * 2.0;
   float taper = smoothstep(0.0, 0.95, vUv.y);
   float n = fbm(vec2(vUv.x * 4.0, vUv.y * 8.0 - uTime * 3.0));
-  float body = (1.0 - smoothstep(0.10, 0.98, across / max(0.2, 0.35 + 0.65 * taper))) * taper;
-  float core = (1.0 - smoothstep(0.0, 0.32, across)) * smoothstep(0.42, 1.0, vUv.y);
-  float inkTail = mix(0.42, 1.0, smoothstep(0.20, 0.72, n));
-  vec3 col = mix(vec3(0.08, 0.14, 0.16), uColor * 1.08, smoothstep(0.05, 0.65, vUv.y));
-  col = mix(col, vec3(1.16, 1.18, 1.12), core * 0.78);
-  float alpha = body * inkTail * uOpacity;
+  float outerW = across / max(0.2, 0.35 + 0.65 * taper);
+  float body = (1.0 - smoothstep(0.18, 0.98, outerW)) * taper;
+  float mid = (1.0 - smoothstep(0.08, 0.68, outerW)) * taper;
+  float core = (1.0 - smoothstep(0.0, 0.24, across)) * smoothstep(0.42, 1.0, vUv.y);
+  float inkTail = mix(0.48, 1.0, smoothstep(0.20, 0.72, n));
+  vec3 col = mix(vec3(0.04, 0.08, 0.10), uColor * 0.92, smoothstep(0.06, 0.70, mid));
+  col = mix(col, vec3(0.98, 1.00, 0.94), core * 0.76);
+  float alpha = body * inkTail * uOpacity * 1.08;
   if (alpha < 0.015) discard;
-  gl_FragColor = vec4(min(col, vec3(1.22)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.06)), clamp(alpha, 0.0, 0.96));
 }
 `;
 
@@ -1296,12 +1329,13 @@ void main() {
     float arcD = abs(length(q + vec2(0.45, 0.0)) - 1.02);
     float maskX = smoothstep(-0.35, 0.25, q.x) * (1.0 - smoothstep(0.68, 1.0, q.x));
     float taper = max(0.05, 1.0 - q.y * q.y * 0.92);
-    float brush = smoothstep(0.22, 0.78, fbm(vec2(q.y * 8.0, q.x * 10.0 - uTime * 6.0)));
-    float body = (1.0 - smoothstep(0.05 * taper, 0.28 * taper, arcD)) * maskX;
-    float core = (1.0 - smoothstep(0.0, 0.09 * taper, arcD)) * maskX;
-    alpha = body * mix(0.45, 1.0, brush) * 0.96;
-    col = mix(vec3(0.05, 0.14, 0.16), vTint * 1.12, smoothstep(0.0, 0.5, body));
-    col = mix(col, vec3(1.16, 1.22, 1.18), core * 0.85);
+    float brush = smoothstep(0.20, 0.74, fbm(vec2(q.y * 8.0, q.x * 10.0 - uTime * 6.0)));
+    float outline = (1.0 - smoothstep(0.18 * taper, 0.38 * taper, arcD)) * maskX;
+    float body = (1.0 - smoothstep(0.04 * taper, 0.24 * taper, arcD)) * maskX * mix(0.55, 1.0, brush);
+    float core = (1.0 - smoothstep(0.0, 0.075 * taper, arcD)) * maskX;
+    alpha = clamp(max(outline * 0.84, body * 0.98), 0.0, 0.98);
+    col = mix(vec3(0.04, 0.07, 0.09), vTint * 0.92, smoothstep(0.08, 0.65, body));
+    col = mix(col, vec3(0.96, 1.04, 1.00), core * 0.82);
   } else if (kind < 1.5) {
     // 1: Spinning 4-blade willow wind wheel (回风拂柳剑)
     float cs = cos(spin);
@@ -1309,50 +1343,59 @@ void main() {
     vec2 q = mat2(cs, -sn, sn, cs) * p;
     float ang = atan(q.y, q.x);
     float petals = smoothstep(0.12, 0.82, cos(ang * 4.0 + r * 3.2));
-    float blade = (1.0 - smoothstep(0.20, 0.94, r)) * smoothstep(0.18, 0.42, r) * petals;
-    float ring = (1.0 - smoothstep(0.0, 0.065, abs(r - 0.78))) * 0.78;
+    float outerHalo = (1.0 - smoothstep(0.18, 0.98, r)) * smoothstep(0.12, 0.38, r) * smoothstep(0.02, 0.45, cos(ang * 4.0 + r * 3.2));
+    float blade = (1.0 - smoothstep(0.20, 0.92, r)) * smoothstep(0.18, 0.42, r) * petals;
+    float ring = (1.0 - smoothstep(0.0, 0.068, abs(r - 0.78))) * 0.82;
+    float ringHalo = 1.0 - smoothstep(0.032, 0.11, abs(r - 0.78));
     float hub = 1.0 - smoothstep(0.08, 0.24, r);
-    alpha = clamp(blade * 0.94 + ring + hub * 0.85, 0.0, 0.98);
-    col = mix(vec3(0.06, 0.16, 0.15), vTint * 1.12, blade * 0.8 + ring * 0.5);
-    col = mix(col, vec3(1.14, 1.18, 1.02), hub * 0.82 + ring * 0.35);
+    alpha = clamp(max(max(outerHalo * 0.78, ringHalo * 0.72), blade * 0.96 + ring + hub * 0.90), 0.0, 0.98);
+    col = mix(vec3(0.04, 0.08, 0.09), vTint * 0.92, clamp(blade * 0.95 + ring * 0.70, 0.0, 1.0));
+    col = mix(col, vec3(0.98, 1.02, 0.86), hub * 0.84 + ring * 0.30);
   } else if (kind < 2.5) {
     // 2: Jagged violet thunder spear (紫霄雷矛)
-    float tip = 1.0 - smoothstep(0.0, 0.42, abs(p.y) / max(0.06, 1.0 - abs(p.x) * 0.88));
-    float jig = sin(p.x * 16.0 - uTime * 34.0) * 0.14;
-    float arc = 1.0 - smoothstep(0.0, 0.14, abs(p.y - jig));
     float lenM = 1.0 - smoothstep(0.75, 1.0, abs(p.x));
-    float core = (1.0 - smoothstep(0.0, 0.12, abs(p.y))) * lenM;
-    alpha = clamp((tip * 0.78 + arc * 0.72) * lenM, 0.0, 0.98);
-    col = mix(vTint * 1.10, vec3(1.22, 1.14, 1.28), core * 0.88);
+    float outerTip = (1.0 - smoothstep(0.14, 0.56, abs(p.y) / max(0.06, 1.0 - abs(p.x) * 0.88))) * lenM;
+    float tip = 1.0 - smoothstep(0.0, 0.38, abs(p.y) / max(0.06, 1.0 - abs(p.x) * 0.88));
+    float jig = sin(p.x * 16.0 - uTime * 34.0) * 0.14;
+    float arc = 1.0 - smoothstep(0.0, 0.13, abs(p.y - jig));
+    float core = (1.0 - smoothstep(0.0, 0.10, abs(p.y))) * lenM;
+    alpha = clamp(max(outerTip * 0.82, (tip * 0.84 + arc * 0.78) * lenM), 0.0, 0.98);
+    col = mix(vec3(0.06, 0.04, 0.12), vTint * 0.94, clamp(tip * 0.92 + arc * 0.65, 0.0, 1.0));
+    col = mix(col, vec3(1.02, 0.94, 1.08), core * 0.86);
   } else if (kind < 3.5) {
     // 3: Curved Cyan-Gold Lotus Petal Blade (青莲剑刃)
     float curve = abs(p.y - (p.x * p.x * 0.28 - 0.12));
     float taper = max(0.05, 1.0 - p.x * p.x * 0.95);
-    float blade = 1.0 - smoothstep(0.06 * taper, 0.34 * taper, curve);
-    float core = 1.0 - smoothstep(0.0, 0.12 * taper, curve);
-    alpha = blade * 0.94;
-    col = mix(vTint * 0.95, vec3(1.12, 1.04, 0.62), core * 0.78);
+    float outline = 1.0 - smoothstep(0.18 * taper, 0.44 * taper, curve);
+    float blade = 1.0 - smoothstep(0.05 * taper, 0.28 * taper, curve);
+    float core = 1.0 - smoothstep(0.0, 0.095 * taper, curve);
+    alpha = clamp(max(outline * 0.82, blade * 0.96), 0.0, 0.98);
+    col = mix(vec3(0.04, 0.08, 0.09), vTint * 0.90, clamp(blade * 1.1, 0.0, 1.0));
+    col = mix(col, vec3(0.98, 0.90, 0.50), core * 0.78);
   } else if (kind < 4.5) {
     // 4: Blazing tossed fire pill orb with comet tail (离火抛丹)
     float n = fbm(p * 4.5 - vec2(uTime * 6.0, 0.0));
-    float orb = 1.0 - smoothstep(0.28, 0.76, length(p - vec2(0.22, 0.0)));
-    float tail = smoothstep(-0.98, 0.18, p.x) * (1.0 - smoothstep(0.0, 0.56, abs(p.y) + (n - 0.5) * 0.26)) * (1.0 - smoothstep(0.26, 0.58, p.x));
-    float core = 1.0 - smoothstep(0.0, 0.36, length(p - vec2(0.22, 0.0)));
-    alpha = clamp(orb * 0.98 + tail * 0.86, 0.0, 0.98);
-    col = mix(vec3(0.20, 0.06, 0.04), vec3(1.06, 0.34, 0.14), tail * 0.85 + orb * 0.5);
-    col = mix(col, vec3(1.24, 0.92, 0.38), core * 0.92);
+    float orbHalo = 1.0 - smoothstep(0.45, 0.88, length(p - vec2(0.22, 0.0)));
+    float orb = 1.0 - smoothstep(0.26, 0.72, length(p - vec2(0.22, 0.0)));
+    float tail = smoothstep(-0.98, 0.18, p.x) * (1.0 - smoothstep(0.0, 0.54, abs(p.y) + (n - 0.5) * 0.26)) * (1.0 - smoothstep(0.26, 0.58, p.x));
+    float core = 1.0 - smoothstep(0.0, 0.30, length(p - vec2(0.22, 0.0)));
+    alpha = clamp(max(orbHalo * 0.86, orb * 0.98 + tail * 0.88), 0.0, 0.98);
+    col = mix(vec3(0.08, 0.03, 0.03), vec3(0.94, 0.26, 0.10), clamp(tail * 0.88 + orb * 0.65, 0.0, 1.0));
+    col = mix(col, vec3(1.04, 0.78, 0.28), core * 0.88);
   } else {
     // 5: Sharp ink bamboo leaf / bronze stele blade
     float d = abs(p.y) / max(0.05, 1.0 - p.x * p.x * 0.95);
-    float body = 1.0 - smoothstep(0.10, 0.52, d);
-    float spine = 1.0 - smoothstep(0.0, 0.14, d);
-    alpha = body * 0.92;
-    col = mix(vTint * 0.78, vec3(1.06, 1.04, 0.84), spine * 0.65);
+    float outline = 1.0 - smoothstep(0.28, 0.66, d);
+    float body = 1.0 - smoothstep(0.08, 0.46, d);
+    float spine = 1.0 - smoothstep(0.0, 0.11, d);
+    alpha = clamp(max(outline * 0.82, body * 0.94), 0.0, 0.98);
+    col = mix(vec3(0.04, 0.06, 0.06), vTint * 0.88, clamp(body * 1.15, 0.0, 1.0));
+    col = mix(col, vec3(0.96, 0.94, 0.76), spine * 0.65);
   }
 
   alpha *= smoothstep(0.0, 0.15, life);
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.28)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
 }
 `;
 
@@ -1391,27 +1434,29 @@ void main() {
     // Comet head at y=-0.62, roaring flame & dark sumi smoke trail upward to y=+1.0
     float n = fbm(vec2(p.x * 5.0 + seed, p.y * 4.5 - uTime * 7.0));
     float headD = length((p - vec2(0.0, -0.58)) * vec2(1.0, 1.25));
-    float core = 1.0 - smoothstep(0.0, 0.34, headD);
-    float outer = 1.0 - smoothstep(0.18, 0.56, headD + (n - 0.5) * 0.22);
-    float tailW = mix(0.46, 0.14, clamp((p.y + 0.6) / 1.6, 0.0, 1.0));
-    float tail = step(-0.62, p.y) * (1.0 - smoothstep(tailW * 0.35, tailW + 0.16, abs(p.x + (n - 0.5) * 0.24))) * (1.0 - smoothstep(0.2, 1.0, p.y));
-    vec3 smoke = mix(vec3(0.08, 0.05, 0.05), vec3(0.96, 0.30, 0.12), smoothstep(0.3, 0.95, 1.0 - (p.y + 0.6) * 0.68));
-    vec3 col = mix(smoke, vec3(1.26, 0.92, 0.36), clamp(core * 1.1 + outer * 0.42, 0.0, 1.0));
-    float alpha = clamp(outer * 0.98 + tail * 0.88, 0.0, 0.98);
+    float core = 1.0 - smoothstep(0.0, 0.30, headD);
+    float mid = 1.0 - smoothstep(0.14, 0.48, headD + (n - 0.5) * 0.20);
+    float outer = 1.0 - smoothstep(0.28, 0.64, headD + (n - 0.5) * 0.22);
+    float tailW = mix(0.48, 0.16, clamp((p.y + 0.6) / 1.6, 0.0, 1.0));
+    float tail = step(-0.62, p.y) * (1.0 - smoothstep(tailW * 0.35, tailW + 0.18, abs(p.x + (n - 0.5) * 0.24))) * (1.0 - smoothstep(0.2, 1.0, p.y));
+    vec3 smoke = mix(vec3(0.06, 0.03, 0.04), vec3(0.90, 0.24, 0.09), smoothstep(0.25, 0.90, 1.0 - (p.y + 0.6) * 0.68));
+    vec3 col = mix(smoke, vec3(1.04, 0.78, 0.28), clamp(core * 1.05 + mid * 0.38, 0.0, 1.0));
+    float alpha = clamp(outer * 0.96 + tail * 0.90, 0.0, 0.98);
     if (alpha < 0.02) discard;
-    gl_FragColor = vec4(min(col, vec3(1.30)), alpha);
+    gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
   } else {
-    // Impact rising fire pillar plume (fades out cleanly)
+    // Impact rising fire pillar plume with charred-sumi edge
     float fade = 1.0 - prog;
     float n = fbm(vec2(p.x * 4.5 + seed, vUv.y * 5.0 - uTime * 6.5));
-    float width = mix(0.68, 0.34, vUv.y) * (0.75 + 0.45 * prog);
-    float body = (1.0 - smoothstep(width * 0.3, width + 0.14, abs(p.x + (n - 0.5) * 0.28))) * (1.0 - smoothstep(0.45, 0.98, vUv.y));
-    float hotCore = (1.0 - smoothstep(0.0, width * 0.48, abs(p.x))) * (1.0 - smoothstep(0.18, 0.72, vUv.y));
-    vec3 col = mix(vec3(0.18, 0.06, 0.04), vec3(1.06, 0.34, 0.14), smoothstep(0.1, 0.65, body));
-    col = mix(col, vec3(1.26, 0.94, 0.42), hotCore * fade * 1.15);
-    float alpha = body * smoothstep(0.0, 0.18, fade) * 0.90;
+    float width = mix(0.70, 0.36, vUv.y) * (0.75 + 0.45 * prog);
+    float outer = (1.0 - smoothstep(width * 0.48, width + 0.22, abs(p.x + (n - 0.5) * 0.28))) * (1.0 - smoothstep(0.45, 0.98, vUv.y));
+    float body = (1.0 - smoothstep(width * 0.25, width + 0.10, abs(p.x + (n - 0.5) * 0.28))) * (1.0 - smoothstep(0.45, 0.98, vUv.y));
+    float hotCore = (1.0 - smoothstep(0.0, width * 0.40, abs(p.x))) * (1.0 - smoothstep(0.18, 0.72, vUv.y));
+    vec3 col = mix(vec3(0.08, 0.04, 0.03), vec3(0.94, 0.26, 0.10), smoothstep(0.1, 0.62, body));
+    col = mix(col, vec3(1.04, 0.80, 0.30), hotCore * fade * 1.05);
+    float alpha = max(outer * 0.78, body) * smoothstep(0.0, 0.18, fade) * 0.92;
     if (alpha < 0.02) discard;
-    gl_FragColor = vec4(min(col, vec3(1.28)), alpha);
+    gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
   }
 }
 `;
@@ -1455,59 +1500,73 @@ void main() {
   float alpha = 0.0;
   vec3 col = vTint;
 
+  // Subtle grounded sumi shadow disc anchors blooming VFX firmly onto both pale jade and dark magma floors
+  float underWash = (1.0 - smoothstep(0.18, 0.98, r)) * 0.34 * fade;
+
   if (style < 1.5) {
-    // 0 = 青莲剑歌 (cyan ink-jade lotus), 1 = 红莲业火阵 (vermilion karma fire lotus)
+    // 0 = 青莲剑歌 (malachite-cyan ink lotus), 1 = 红莲业火阵 (vermilion karma fire lotus)
     float isRed = step(0.5, style);
     float bloom = smoothstep(0.0, 0.24, prog);
     float rr = r / max(0.28, 0.42 + 0.58 * bloom);
     float rotA = ang + uTime * (isRed > 0.5 ? 0.65 : 0.42) + seed;
     float pOuter = 0.54 + 0.38 * abs(cos(rotA * 4.0));
     float pInner = 0.34 + 0.26 * abs(cos(rotA * 4.0 + 0.39));
+    float outerHalo = 1.0 - smoothstep(0.025, 0.088, abs(rr - pOuter));
     float outerFill = (1.0 - smoothstep(pOuter - 0.09, pOuter + 0.03, rr)) * smoothstep(0.14, 0.30, rr);
     float outerEdge = 1.0 - smoothstep(0.0, 0.042, abs(rr - pOuter));
+    float innerHalo = 1.0 - smoothstep(0.022, 0.075, abs(rr - pInner));
     float innerFill = (1.0 - smoothstep(pInner - 0.08, pInner + 0.03, rr)) * smoothstep(0.08, 0.20, rr);
     float innerEdge = 1.0 - smoothstep(0.0, 0.038, abs(rr - pInner));
     float veins = step(0.92, abs(cos(rotA * 4.0))) * (1.0 - smoothstep(0.12, pOuter - 0.06, rr));
     float heart = 1.0 - smoothstep(0.06, 0.24, rr);
-    float lotusAlpha = clamp(outerFill * 0.62 + outerEdge * 0.90 + innerFill * 0.72 + innerEdge * 0.88 + heart * 0.95, 0.0, 0.96);
-    alpha = lotusAlpha * fade;
-    vec3 rimDark = isRed > 0.5 ? vec3(0.22, 0.04, 0.03) : vec3(0.05, 0.14, 0.14);
-    vec3 petalTone = mix(rimDark, vTint * 1.12, smoothstep(0.18, 0.72, innerFill * 0.6 + outerFill * 0.5 + 0.25));
-    petalTone = mix(petalTone, isRed > 0.5 ? vec3(1.22, 0.78, 0.30) : vec3(1.06, 1.20, 1.16), max(outerEdge, innerEdge) * 0.62 + veins * 0.28);
-    col = mix(petalTone, vec3(1.24, 0.98, 0.42), heart * 0.95);
+    float petalMask = clamp(outerFill * 0.72 + outerEdge * 0.94 + innerFill * 0.80 + innerEdge * 0.92 + heart * 0.98, 0.0, 1.0);
+    float darkMask = max(outerHalo * 0.82, innerHalo * 0.76);
+    alpha = clamp(max(underWash, max(darkMask, petalMask) * fade), 0.0, 0.96);
+    vec3 rimDark = isRed > 0.5 ? vec3(0.09, 0.02, 0.02) : vec3(0.04, 0.07, 0.08);
+    vec3 bodyBase = isRed > 0.5 ? vec3(0.86, 0.19, 0.10) : vTint * 0.88;
+    vec3 petalTone = mix(rimDark, bodyBase, smoothstep(0.16, 0.68, outerFill * 0.65 + innerFill * 0.75));
+    petalTone = mix(petalTone, isRed > 0.5 ? vec3(1.00, 0.66, 0.22) : vec3(0.88, 1.02, 0.98), max(outerEdge, innerEdge) * 0.58 + veins * 0.24);
+    col = mix(petalTone, vec3(1.04, 0.84, 0.30), heart * 0.92);
+    col = mix(vec3(0.06, 0.05, 0.07), col, smoothstep(0.02, 0.28, petalMask));
   } else if (style < 2.5) {
-    // 2: 三昧丹火环 (expanding roaring double-layer amber-cinnabar fire wave)
+    // 2: 三昧丹火环 (expanding roaring double-layer amber-cinnabar fire wave with charred border)
     float n = fbm(vec2(ang * 3.0 + seed, r * 6.0 - uTime * 3.2));
     float waveR = 0.22 + 0.68 * smoothstep(0.0, 0.85, prog);
-    float wave = 1.0 - smoothstep(0.0, 0.19, abs(r - waveR + (n - 0.5) * 0.14));
-    float inner = 1.0 - smoothstep(0.0, 0.12, abs(r - max(0.08, waveR - 0.16)));
-    float ember = (1.0 - smoothstep(0.0, 0.08, abs(r - waveR))) * smoothstep(0.32, 0.75, n);
-    alpha = clamp(wave * 0.92 + inner * 0.64, 0.0, 0.96) * fade;
-    col = mix(vec3(0.18, 0.06, 0.04), vTint * 1.12, wave * 0.85);
-    col = mix(col, vec3(1.24, 0.88, 0.34), ember * 0.85 + inner * 0.55);
+    float waveHalo = 1.0 - smoothstep(0.08, 0.28, abs(r - waveR + (n - 0.5) * 0.14));
+    float wave = 1.0 - smoothstep(0.0, 0.17, abs(r - waveR + (n - 0.5) * 0.14));
+    float inner = 1.0 - smoothstep(0.0, 0.11, abs(r - max(0.08, waveR - 0.16)));
+    float ember = (1.0 - smoothstep(0.0, 0.075, abs(r - waveR))) * smoothstep(0.32, 0.75, n);
+    float fireMask = clamp(wave * 0.94 + inner * 0.68, 0.0, 1.0);
+    alpha = clamp(max(underWash * 0.8, max(waveHalo * 0.78, fireMask) * fade), 0.0, 0.96);
+    col = mix(vec3(0.07, 0.03, 0.03), vTint * 0.94, smoothstep(0.08, 0.78, wave * 0.92 + inner * 0.35));
+    col = mix(col, vec3(1.04, 0.76, 0.24), ember * 0.82 + inner * 0.48);
   } else if (style < 3.5) {
-    // 3: 乾坤/奇门/万剑镇岳 Bagua golden compass shockwave ring
+    // 3: 乾坤/奇门/万剑镇岳 Bagua golden compass shockwave ring with dark sumi halo
     float waveR = 0.18 + 0.74 * smoothstep(0.0, 0.82, prog);
-    float ringA = 1.0 - smoothstep(0.0, 0.06, abs(r - waveR));
-    float ringB = 1.0 - smoothstep(0.0, 0.04, abs(r - max(0.06, waveR - 0.16)));
-    float runes = step(0.35, sin(ang * 12.0 + uTime * 2.2)) * (1.0 - smoothstep(0.0, 0.065, abs(r - max(0.05, waveR - 0.08))));
+    float ringHalo = 1.0 - smoothstep(0.03, 0.115, abs(r - waveR));
+    float ringA = 1.0 - smoothstep(0.0, 0.058, abs(r - waveR));
+    float ringB = 1.0 - smoothstep(0.0, 0.040, abs(r - max(0.06, waveR - 0.16)));
+    float runes = step(0.35, sin(ang * 12.0 + uTime * 2.2)) * (1.0 - smoothstep(0.0, 0.062, abs(r - max(0.05, waveR - 0.08))));
     float octR = max(abs(p.x) * 0.707 + abs(p.y) * 0.707, max(abs(p.x), abs(p.y)));
-    float oct = (1.0 - smoothstep(0.0, 0.04, abs(octR - waveR * 0.92))) * 0.78;
-    alpha = clamp(ringA * 0.96 + ringB * 0.66 + runes * 0.76 + oct * 0.7, 0.0, 0.98) * fade;
-    col = mix(vTint * 0.92, vec3(1.22, 1.04, 0.50), ringA * 0.75 + runes * 0.48);
+    float oct = (1.0 - smoothstep(0.0, 0.04, abs(octR - waveR * 0.92))) * 0.82;
+    float fgMask = clamp(ringA * 0.96 + ringB * 0.70 + runes * 0.78 + oct * 0.72, 0.0, 1.0);
+    alpha = clamp(max(underWash * 0.7, max(ringHalo * 0.80, fgMask) * fade), 0.0, 0.98);
+    col = mix(vec3(0.06, 0.05, 0.04), mix(vTint * 0.86, vec3(1.00, 0.84, 0.34), ringA * 0.72 + runes * 0.48), smoothstep(0.05, 0.45, fgMask));
   } else {
     // 4: 神霄天雷 / 九天落雷 / 朱砂爆符 radial lightning cracks or octagonal fire seal
     float n = fbm(p * 6.0 + seed * 3.0);
     float waveR = 0.25 + 0.66 * smoothstep(0.0, 0.65, prog);
-    float ring = 1.0 - smoothstep(0.0, 0.075, abs(r - waveR));
-    float cracks = step(0.66, abs(sin(ang * 6.0 + n * 4.2))) * (1.0 - smoothstep(0.15, 0.92, r));
-    float core = 1.0 - smoothstep(0.0, 0.34, r);
-    alpha = clamp(ring * 0.92 + cracks * 0.85 + core * 0.72 * (1.0 - prog * 0.6), 0.0, 0.96) * fade;
-    col = mix(vTint * 0.95, vec3(1.24, 1.18, 1.02), core * 0.85 + ring * 0.45);
+    float ringHalo = 1.0 - smoothstep(0.036, 0.125, abs(r - waveR));
+    float ring = 1.0 - smoothstep(0.0, 0.070, abs(r - waveR));
+    float cracks = step(0.64, abs(sin(ang * 6.0 + n * 4.2))) * (1.0 - smoothstep(0.15, 0.92, r));
+    float core = 1.0 - smoothstep(0.0, 0.30, r);
+    float fgMask = clamp(ring * 0.94 + cracks * 0.88 + core * 0.76 * (1.0 - prog * 0.6), 0.0, 1.0);
+    alpha = clamp(max(underWash, max(ringHalo * 0.82, fgMask) * fade), 0.0, 0.96);
+    col = mix(vec3(0.06, 0.04, 0.10), mix(vTint * 0.88, vec3(1.04, 0.96, 0.82), core * 0.82 + ring * 0.40), smoothstep(0.05, 0.42, fgMask));
   }
 
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.28)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
 }
 `;
 
@@ -1613,26 +1672,32 @@ void main() {
   float y = vUv.y * 2.0 - 1.0;
 
   if (mode < 0.5) {
-    // Pulsing gilt rune beam between Bagua pillars
-    float pulse = 0.72 + 0.28 * sin(vUv.x * 16.0 - uTime * 7.5 + seed);
-    float core = 1.0 - smoothstep(0.0, 0.36, abs(y));
-    float halo = 1.0 - smoothstep(0.18, 0.96, abs(y));
+    // Pulsing gilt rune beam between Bagua pillars with dark sumi rim
+    float pulse = 0.76 + 0.24 * sin(vUv.x * 16.0 - uTime * 7.5 + seed);
+    float outer = 1.0 - smoothstep(0.38, 0.98, abs(y));
+    float mid = 1.0 - smoothstep(0.14, 0.62, abs(y));
+    float core = 1.0 - smoothstep(0.0, 0.24, abs(y));
     float endF = smoothstep(0.0, 0.08, vUv.x) * (1.0 - smoothstep(0.92, 1.0, vUv.x));
-    vec3 col = mix(vTint * 0.95, vec3(1.22, 1.02, 0.50), core * 0.85);
-    gl_FragColor = vec4(col, (core * 0.92 + halo * 0.44) * pulse * endF * life);
+    vec3 col = mix(vec3(0.07, 0.05, 0.04), vTint * 0.88, mid);
+    col = mix(col, vec3(1.02, 0.86, 0.36), core * 0.86);
+    gl_FragColor = vec4(min(col, vec3(1.06)), clamp(max(outer * 0.68, mid * 0.94 + core * 0.96) * pulse * endF * life, 0.0, 0.98));
   } else if (mode < 1.5) {
-    // Crackling violet-white electric fence between Thunder Prison ponds
+    // Crackling violet-white electric fence between Thunder Prison ponds with deep indigo halo
     float jig = sin(vUv.x * 18.0 - uTime * 30.0 + seed) * 0.34;
-    float arc = 1.0 - smoothstep(0.0, 0.32, abs(y - jig));
-    float core = 1.0 - smoothstep(0.0, 0.14, abs(y - jig));
-    vec3 col = mix(vec3(0.60, 0.44, 1.08), vec3(1.24, 1.18, 1.30), core * 0.90);
-    gl_FragColor = vec4(col, clamp(arc * 0.92, 0.0, 0.96) * life);
+    float outer = 1.0 - smoothstep(0.24, 0.66, abs(y - jig));
+    float arc = 1.0 - smoothstep(0.0, 0.30, abs(y - jig));
+    float core = 1.0 - smoothstep(0.0, 0.12, abs(y - jig));
+    vec3 col = mix(vec3(0.06, 0.04, 0.14), vec3(0.54, 0.34, 0.92), arc);
+    col = mix(col, vec3(1.04, 0.96, 1.08), core * 0.88);
+    gl_FragColor = vec4(min(col, vec3(1.08)), clamp(max(outer * 0.72, arc * 0.96) * life, 0.0, 0.98));
   } else {
     // Shimmering golden constellation link on Starry Array kill relay
-    float core = 1.0 - smoothstep(0.0, 0.38, abs(y));
+    float outer = 1.0 - smoothstep(0.24, 0.76, abs(y));
+    float core = 1.0 - smoothstep(0.0, 0.34, abs(y));
     float dash = smoothstep(0.12, 0.48, sin(vUv.x * 20.0 - uTime * 12.0));
-    vec3 col = mix(vTint, vec3(1.20, 1.08, 0.62), core * 0.82);
-    gl_FragColor = vec4(col, core * mix(0.45, 1.0, dash) * life * 0.92);
+    vec3 col = mix(vec3(0.06, 0.06, 0.10), vTint * 0.92, core);
+    col = mix(col, vec3(1.02, 0.90, 0.44), core * dash * 0.82);
+    gl_FragColor = vec4(min(col, vec3(1.06)), clamp(max(outer * 0.56, core * mix(0.50, 1.0, dash)) * life * 0.94, 0.0, 0.96));
   }
 }
 `;
@@ -1648,16 +1713,21 @@ void main() {
   float r = length(p);
   if (r > 1.0) discard;
   float ang = atan(p.y, p.x);
-  float band = 1.0 - smoothstep(0.0, 0.095, abs(r - 0.86));
+  float bandHalo = 1.0 - smoothstep(0.04, 0.145, abs(r - 0.86));
+  float band = 1.0 - smoothstep(0.0, 0.088, abs(r - 0.86));
   float wave = 0.5 + 0.5 * sin(ang * 2.0 - uTime * 4.5);
   vec2 orb1 = vec2(cos(uTime * 2.25) * 0.86, sin(uTime * 2.25) * 0.86);
   vec2 orb2 = -orb1;
-  float g1 = 1.0 - smoothstep(0.04, 0.16, length(p - orb1));
-  float g2 = 1.0 - smoothstep(0.04, 0.16, length(p - orb2));
-  vec3 cRing = mix(vec3(0.16, 0.62, 0.60), vec3(1.12, 0.90, 0.38), wave);
-  vec3 col = mix(cRing, vec3(1.22, 1.18, 0.98), clamp(g1 + g2, 0.0, 1.0) * 0.85);
-  float alpha = clamp(band * (0.48 + wave * 0.42) + (g1 + g2) * 0.95, 0.0, 0.96);
+  float g1Halo = 1.0 - smoothstep(0.10, 0.22, length(p - orb1));
+  float g2Halo = 1.0 - smoothstep(0.10, 0.22, length(p - orb2));
+  float g1 = 1.0 - smoothstep(0.04, 0.14, length(p - orb1));
+  float g2 = 1.0 - smoothstep(0.04, 0.14, length(p - orb2));
+  float fg = clamp(band * (0.64 + wave * 0.36) + (g1 + g2), 0.0, 1.0);
+  vec3 cRing = mix(vec3(0.10, 0.56, 0.54), vec3(0.94, 0.72, 0.24), wave);
+  vec3 col = mix(vec3(0.04, 0.07, 0.08), cRing, smoothstep(0.08, 0.55, band));
+  col = mix(col, vec3(1.02, 0.96, 0.78), clamp(g1 + g2, 0.0, 1.0) * 0.88);
+  float alpha = clamp(max(bandHalo * 0.68 + (g1Halo + g2Halo) * 0.52, fg * 0.96), 0.0, 0.96);
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(min(col, vec3(1.06)), alpha);
 }
 `;

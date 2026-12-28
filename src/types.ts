@@ -318,6 +318,40 @@ export interface VerdictRecord {
   soulsEarned: number;
   calamityLevel?: number;
   poem: string[];
+  skillStats?: SkillDamageEntry[];
+  metrics?: RunCombatMetrics;
+}
+
+export type DamageSourceId =
+  | ArtId
+  | FusionId
+  | "unsheathe_cleave"
+  | "realm_zone";
+
+export interface SkillDamageEntry {
+  id: DamageSourceId;
+  name: string;
+  school: SchoolId;
+  kind: "main" | "sub" | "passive" | "fusion" | "cleave" | "zone";
+  level: number;
+  maxLevel: number;
+  damage: number;
+  kills: number;
+  dps: number;
+  sharePct: number;
+  color: string;
+}
+
+export interface RunCombatMetrics {
+  totalDamage: number;
+  dps: number;
+  damageTaken: number;
+  totalHealed: number;
+  cleaveCount: number;
+  fullCleaveCount: number;
+  meditateSeconds: number;
+  counterHits: number;
+  elitesKilled: number;
 }
 
 export interface SaveData {
@@ -366,6 +400,7 @@ export interface MonsterSlot {
   thunderDecay: number;
   burnTimer: number;
   burnDps: number;
+  burnSource?: DamageSourceId;
   slowFactor: number;
   slowTimer: number;
   talismanTimer: number;
@@ -408,6 +443,7 @@ export interface HazardCircle {
   triggered: boolean;
   damage: number;
   color: string;
+  source?: DamageSourceId;
 }
 
 export interface ActiveProjectile {
@@ -435,6 +471,7 @@ export interface ActiveProjectile {
   color: string;
   pierce: number;
   returning?: boolean;
+  source?: DamageSourceId;
   hitIds: Set<number>;
 }
 
@@ -484,6 +521,7 @@ export interface SkySwordVfx {
   colorB: number;
   impactDone: boolean;
   isColossal: boolean;
+  source?: DamageSourceId;
 }
 
 export interface MeteorVfx {
@@ -501,6 +539,7 @@ export interface MeteorVfx {
   detonateTalismans: boolean;
   impactDone: boolean;
   seed: number;
+  source?: DamageSourceId;
 }
 
 export interface BloomLotusVfx {
@@ -596,10 +635,12 @@ export interface HudSnapshot {
   kills: number;
   activeMonsters: number;
   level: number;
-  mainArt: { id: ArtId; name: string; level: number; color: string; maxLevel: number };
-  subArts: Array<{ id: ArtId; name: string; level: number; color: string; maxLevel: number }>;
-  passives: Array<{ id: ArtId; name: string; level: number; color: string; maxLevel: number }>;
-  fusions: Array<{ id: FusionId; name: string; color: string }>;
+  mainArt: { id: ArtId; name: string; school: SchoolId; level: number; color: string; maxLevel: number; summary: string; levelNote: string };
+  subArts: Array<{ id: ArtId; name: string; school: SchoolId; level: number; color: string; maxLevel: number; summary: string; levelNote: string }>;
+  passives: Array<{ id: ArtId; name: string; school: SchoolId; level: number; color: string; maxLevel: number; summary: string; levelNote: string }>;
+  fusions: Array<{ id: FusionId; name: string; school: SchoolId; color: string; description: string }>;
+  skillStats: SkillDamageEntry[];
+  metrics: RunCombatMetrics;
   tribulation: TribulationState;
   muted: boolean;
   fps: number;
@@ -676,6 +717,8 @@ export interface DebugGameState {
     telegraphed: number;
   };
   totalKills: number;
+  totalDamageDealt: number;
+  skillStatsCount: number;
   arts: Array<{ id: ArtId; slot: ArtSlotType; level: number }>;
   passives: Array<{ id: ArtId; level: number }>;
   fusions: FusionId[];

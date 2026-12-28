@@ -27,6 +27,7 @@ import { SceneManager } from "../render/SceneManager";
 import { VfxRenderer } from "../render/VfxRenderer";
 import type {
   ArtId,
+  DamageSourceId,
   DebugGameState,
   EncounterChoice,
   FusionId,
@@ -36,7 +37,9 @@ import type {
   RealmId,
   RelicId,
   RootId,
+  RunCombatMetrics,
   SchoolId,
+  SkillDamageEntry,
   StageId,
   UpgradeChoice,
   VerdictRecord,
@@ -109,6 +112,9 @@ export class GameEngine {
   private mouseNdcX = 0;
   private mouseNdcY = 0;
   private cleanupListeners: Array<() => void> = [];
+  private damageStats = new Map<DamageSourceId, { damage: number; kills: number }>();
+  private counterHits = 0;
+  private elitesKilled = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -143,6 +149,11 @@ export class GameEngine {
         this.triggerHitstop(0.032, false);
         this.showNotice("破招重击！", 1.1);
       }
+    };
+    this.horde.onDamageRecorded = (source, dealt, killed, isCounter) => {
+      if (this.mode === "menu") return;
+      this.recordDamageStat(source, dealt, killed);
+      if (isCounter) this.counterHits += 1;
     };
     this.horde.onEnemyShoot = (x, z, angle, speed, damage, color) => {
       this.director.shootEnemyOrb(x, z, angle, speed, damage, color);
@@ -328,6 +339,9 @@ export class GameEngine {
     this.touchMoveX = 0;
     this.touchMoveZ = 0;
     this.keys.clear();
+    this.damageStats.clear();
+    this.counterHits = 0;
+    this.elitesKilled = 0;
     this.showNotice(
       `${stageDef.name} · ${stageDef.mechanicName}${snap.calamityLevel > 0 ? ` · 第${snap.calamityLevel}劫` : ""}`,
       3.2
@@ -507,6 +521,7 @@ export class GameEngine {
     this.horde.spawnOrb(payload.x, payload.z, payload.xpValue, dropHeal ? 32 + gourdLv * 8 : 0);
 
     if (payload.isElite) {
+      this.elitesKilled += 1;
       this.synth.playArmorBreak();
       this.triggerHitstop(0.028, false);
       if (this.save.snapshot.selectedRelic === "jade_cleave") {
@@ -540,7 +555,7 @@ export class GameEngine {
   private buildCombatCb() {
     return {
       onKill: this.handleKill,
-      onBossDamage: (amount: number, school: SchoolId) => {
+      onBossDamage: (amount: number, school: SchoolId, source: DamageSourceId = this.arts.mainArtId) => {
         const t = this.director.tribulation;
         if (t.active && t.bossKind !== "none") {
           const dx = t.bossX - this.player.x;
@@ -571,6 +586,10 @@ export class GameEngine {
             true
           );
           this.synth.registerHit(school, true);
+          // Record before damageBoss because killing the boss synchronously triggers finishRun("victory")
+          const actualBossDmg = Math.max(0, Math.min(t.bossHp, amount));
+          const bossWillDie = t.bossHp - amount <= 0;
+          this.recordDamageStat(source, actualBossDmg, bossWillDie);
           this.director.damageBoss(amount, this.buildDirectorCb(), dx);
         }
       },
@@ -617,7 +636,7 @@ export class GameEngine {
                 const dx = m.x - this.player.x;
                 const dz = m.z - this.player.z;
                 const d = Math.hypot(dx, dz) || 1;
-                this.horde.damageMonster(idx, 120, "thunder", (dx / d) * 12, (dz / d) * 12, this.handleKill);
+                this.horde.damageMonster(idx, 120, "thunder", (dx / d) * 12, (dz / d) * 12, this.handleKill, false, "realm_zone");
               }
             }
           }
@@ -692,7 +711,7 @@ export class GameEngine {
           const school: SchoolId = kind === "lava" ? "fire" : kind === "abyss" || kind === "thunder" ? "thunder" : kind === "chaos" ? "array" : "sword";
           this.horde.grid.queryRadius(x, z, rad, buf);
           for (const idx of buf) {
-            this.horde.damageMonster(idx, dmg, school, 0, 0, this.handleKill);
+            this.horde.damageMonster(idx, dmg, school, 0, 0, this.handleKill, false, "realm_zone");
           }
           this.sceneMgr.triggerShockwave(x, z, kind === "chaos" ? 0.036 : 0.024);
           if (kind === "abyss" || kind === "thunder") {
@@ -711,7 +730,7 @@ export class GameEngine {
           const tx = targetIdx !== undefined ? this.horde.monsters[targetIdx].x : x + 4;
           const tz = targetIdx !== undefined ? this.horde.monsters[targetIdx].z : z;
           if (targetIdx !== undefined) {
-            this.horde.damageMonster(targetIdx, 280 * dmgMult, "thunder", 0, 0, this.handleKill);
+            this.horde.damageMonster(targetIdx, 280 * dmgMult, "thunder", 0, 0, this.handleKill, false, "realm_zone");
           }
           this.arts.lightningBolts.push({ x1: tx, y1: 26, z1: tz, x2: tx, y2: 0.2, z2: tz, color: "#F7DC88", life: 0.42, maxLife: 0.42, width: 0.56 });
         }
@@ -720,6 +739,101 @@ export class GameEngine {
         this.showNotice(text, duration);
       },
     };
+  }
+
+  private recordDamageStat(source: DamageSourceId, dealt: number, killed: boolean): void {
+    if (dealt <= 0 && !killed) return;
+    let entry = this.damageStats.get(source);
+    if (!entry) {
+      entry = { damage: 0, kills: 0 };
+      this.damageStats.set(source, entry);
+    }
+    entry.damage += Math.max(0, dealt);
+    if (killed) entry.kills += 1;
+  }
+
+  private buildRunStats(): { skillStats: SkillDamageEntry[]; metrics: RunCombatMetrics } {
+    const durationSec = Math.max(1, Math.max(this.wallElapsed, this.elapsed));
+    let totalDamage = 0;
+    for (const row of this.damageStats.values()) totalDamage += row.damage;
+
+    const skillStats: SkillDamageEntry[] = [];
+    for (const [id, row] of this.damageStats.entries()) {
+      if (row.damage <= 0 && row.kills <= 0) continue;
+      let name: string;
+      let school: SchoolId;
+      let kind: SkillDamageEntry["kind"];
+      let level: number;
+      let maxLevel: number;
+      let color: string;
+
+      if (id === "unsheathe_cleave") {
+        name = "惊鸿拔剑";
+        school = "sword";
+        kind = "cleave";
+        level = 1;
+        maxLevel = 1;
+        color = "#2B7A78";
+      } else if (id === "realm_zone") {
+        name = "地脉天威";
+        school = "array";
+        kind = "zone";
+        level = 1;
+        maxLevel = 1;
+        color = "#7C5C0D";
+      } else {
+        const fusion = FUSION_RECIPES.find((r) => r.id === id);
+        if (fusion) {
+          name = fusion.name;
+          school = fusion.school;
+          kind = "fusion";
+          level = 1;
+          maxLevel = 1;
+          color = fusion.color;
+        } else {
+          const def = ARTS_DATA[id as ArtId];
+          name = def.name;
+          school = def.school;
+          kind = def.slot;
+          level =
+            def.slot === "main"
+              ? this.arts.mainLevel
+              : def.slot === "sub"
+                ? (this.arts.subArts.get(id as ArtId) ?? 1)
+                : (this.arts.passives.get(id as ArtId) ?? 1);
+          maxLevel = def.maxLevel;
+          color = def.color;
+        }
+      }
+
+      skillStats.push({
+        id,
+        name,
+        school,
+        kind,
+        level,
+        maxLevel,
+        damage: Math.round(row.damage),
+        kills: row.kills,
+        dps: Math.round(row.damage / durationSec),
+        sharePct: totalDamage > 0 ? Math.round((row.damage / totalDamage) * 1000) / 10 : 0,
+        color,
+      });
+    }
+
+    skillStats.sort((a, b) => b.damage - a.damage || b.kills - a.kills);
+    const metrics: RunCombatMetrics = {
+      totalDamage: Math.round(totalDamage),
+      dps: Math.round(totalDamage / durationSec),
+      damageTaken: Math.round(this.player.damageTakenTotal),
+      totalHealed: Math.round(this.player.healedTotal),
+      cleaveCount: this.player.cleaveCount,
+      fullCleaveCount: this.player.fullCleaveCount,
+      meditateSeconds: Math.round(this.player.meditateTime * 10) / 10,
+      counterHits: this.counterHits,
+      elitesKilled: this.elitesKilled,
+    };
+    return { skillStats, metrics };
   }
 
   private finishRun(outcome: "victory" | "defeat"): void {
@@ -740,6 +854,7 @@ export class GameEngine {
         calamityMult *
         fortuneMult
     );
+    const { skillStats, metrics } = this.buildRunStats();
 
     const record: VerdictRecord = {
       id: `${Date.now()}`,
@@ -764,6 +879,8 @@ export class GameEngine {
         primarySchool,
         this.horde.totalKills + Math.floor(this.elapsed)
       ),
+      skillStats,
+      metrics,
     };
 
     this.latestVerdict = record;
@@ -775,6 +892,7 @@ export class GameEngine {
 
   step(dt: number): void {
     this.ambientElapsed += dt;
+    this.env.inCombat = this.mode !== "menu";
     if (this.noticeTimer > 0) this.noticeTimer = Math.max(0, this.noticeTimer - dt);
     if (this.hitstopCooldown > 0) this.hitstopCooldown = Math.max(0, this.hitstopCooldown - dt);
 
@@ -1062,6 +1180,7 @@ export class GameEngine {
     );
     const mainDef = ARTS_DATA[this.arts.mainArtId];
     const stageDef = getStageDef(this.mode === "menu" ? this.save.snapshot.selectedStage : this.director.stageId);
+    const { skillStats, metrics } = this.buildRunStats();
     this.onHudUpdate({
       mode: this.mode,
       elapsed: this.elapsed,
@@ -1091,25 +1210,42 @@ export class GameEngine {
         level: this.arts.mainLevel,
         color: mainDef.color,
         maxLevel: mainDef.maxLevel,
+        school: mainDef.school,
+        summary: mainDef.summary,
+        levelNote: mainDef.levelNotes[Math.min(mainDef.levelNotes.length - 1, this.arts.mainLevel - 1)] ?? "",
       },
-      subArts: Array.from(this.arts.subArts.entries()).map(([id, lv]) => ({
-        id,
-        name: ARTS_DATA[id].name,
-        level: lv,
-        color: ARTS_DATA[id].color,
-        maxLevel: ARTS_DATA[id].maxLevel,
-      })),
-      passives: Array.from(this.arts.passives.entries()).map(([id, lv]) => ({
-        id,
-        name: ARTS_DATA[id].name,
-        level: lv,
-        color: ARTS_DATA[id].color,
-        maxLevel: ARTS_DATA[id].maxLevel,
-      })),
+      subArts: Array.from(this.arts.subArts.entries()).map(([id, lv]) => {
+        const d = ARTS_DATA[id];
+        return {
+          id,
+          name: d.name,
+          level: lv,
+          color: d.color,
+          maxLevel: d.maxLevel,
+          school: d.school,
+          summary: d.summary,
+          levelNote: d.levelNotes[Math.min(d.levelNotes.length - 1, lv - 1)] ?? "",
+        };
+      }),
+      passives: Array.from(this.arts.passives.entries()).map(([id, lv]) => {
+        const d = ARTS_DATA[id];
+        return {
+          id,
+          name: d.name,
+          level: lv,
+          color: d.color,
+          maxLevel: d.maxLevel,
+          school: d.school,
+          summary: d.summary,
+          levelNote: d.levelNotes[Math.min(d.levelNotes.length - 1, lv - 1)] ?? "",
+        };
+      }),
       fusions: Array.from(this.arts.fusions).map((fid) => {
         const r = FUSION_RECIPES.find((item) => item.id === fid)!;
-        return { id: r.id, name: r.name, color: r.color };
+        return { id: r.id, name: r.name, color: r.color, school: r.school, description: r.description };
       }),
+      skillStats,
+      metrics,
       tribulation: { ...this.director.tribulation },
       muted: this.synth.isMuted,
       fps: this.fps,
@@ -1245,6 +1381,8 @@ export class GameEngine {
         cinemaDim: Number(this.sceneMgr.cinemaDimValue.toFixed(3)),
       },
       swordSouls: this.save.snapshot.swordSouls,
+      totalDamageDealt: Math.round(Array.from(this.damageStats.values()).reduce((sum, row) => sum + row.damage, 0)),
+      skillStatsCount: this.damageStats.size,
     };
   }
 
@@ -1374,6 +1512,10 @@ export class GameEngine {
     this.horde.update(0.05, 0, 0, false, 6, 5, () => {}, () => {}, this.handleKill, () => {}, () => {});
     const wraithTelegraphed = this.horde.monsters[wi].lungeState === "telegraph";
     const toadFired = this.director.enemyProjectiles.length > proj0;
+
+    this.damageStats.clear();
+    this.counterHits = 0;
+    this.elitesKilled = 0;
 
     return { shieldLightDmg, shieldThunderDmg, emberBlastDealtDmg, wraithTelegraphed, toadFired };
   }

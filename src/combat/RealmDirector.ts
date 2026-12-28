@@ -1031,7 +1031,7 @@ export class RealmDirector {
           cb.onThunderStrike(h.x, h.z);
           const near = horde.grid.queryRadius(h.x, h.z, h.radius, this.queryBuf);
           for (let k = 0; k < near.length; k++) {
-            horde.damageMonster(near[k], 460, "thunder", 0, 0, cb.onKill);
+            horde.damageMonster(near[k], 460, "thunder", 0, 0, cb.onKill, true, "realm_zone");
           }
           const dp = Math.hypot(player.x - h.x, player.z - h.z);
           if (dp <= h.radius) {

@@ -4,6 +4,7 @@ import type { ArtId, FusionId, HudSnapshot, StageId } from "./types";
 import { BambooSlipModal } from "./ui/BambooSlipModal";
 import { CaveAbodeMenu } from "./ui/CaveAbodeMenu";
 import { HudOverlay } from "./ui/HudOverlay";
+import { PauseScrollModal } from "./ui/PauseScrollModal";
 import { TouchControls } from "./ui/TouchControls";
 import { VerdictScrollModal } from "./ui/VerdictScrollModal";
 import "./ui/styles.css";
@@ -127,6 +128,12 @@ async function bootstrap(): Promise<void> {
     () => engineRef?.togglePause()
   );
   const bamboo = new BambooSlipModal((idx) => engineRef?.selectChoice(idx));
+  const pauseModal = new PauseScrollModal({
+    onResume: () => engineRef?.togglePause(),
+    onToggleMute: () => engineRef?.toggleMute(),
+    onRetry: () => engineRef?.startNewRun(),
+    onMenu: () => engineRef?.returnToMenu(),
+  });
   const cave = new CaveAbodeMenu({
     onStart: () => engineRef?.startNewRun(),
     onSelectStage: (id) => engineRef?.selectStage(id),
@@ -147,6 +154,7 @@ async function bootstrap(): Promise<void> {
   uiRoot.appendChild(hud.root);
   uiRoot.appendChild(touch.root);
   uiRoot.appendChild(bamboo.root);
+  uiRoot.appendChild(pauseModal.root);
   uiRoot.appendChild(cave.root);
   uiRoot.appendChild(verdict.root);
 
@@ -154,6 +162,7 @@ async function bootstrap(): Promise<void> {
     hud.render(snap);
     touch.setVisible(snap.mode === "playing");
     bamboo.render(snap);
+    pauseModal.render(snap);
     if (engineRef) {
       cave.render(snap.mode === "menu", engineRef.save.snapshot);
     }

@@ -39,6 +39,7 @@ export class EnvironmentRenderer {
   private readonly cSecondary = new THREE.Color("#C8CEBE");
   private readonly cRain = new THREE.Color("#9AAAB0");
   private lastDarkMix = 0;
+  inCombat = false;
 
   private readonly rainMat: THREE.LineBasicMaterial;
   private readonly dustPoints: THREE.Points;
@@ -79,6 +80,7 @@ export class EnvironmentRenderer {
         uArenaRadius: { value: ARENA_RADIUS },
         uGroundStyle: { value: 0 },
         uRimStyle: { value: 0 },
+        uCombatCalm: { value: 0.0 },
         uBaseColor: { value: new THREE.Color("#E5DEC9") },
         uSecondaryColor: { value: new THREE.Color("#C8CEBE") },
         uAccentColor: { value: new THREE.Color("#8F8A7B") },
@@ -553,6 +555,9 @@ export class EnvironmentRenderer {
     this.groundMat.uniforms.uSecondaryColor.value.lerp(this.cSecondary, smooth);
     this.groundMat.uniforms.uAccentColor.value.lerp(gAcc, smooth);
     this.groundMat.uniforms.uFogColor.value.lerp(fog, smooth);
+    const targetCalm = this.inCombat ? 1.0 : 0.0;
+    this.groundMat.uniforms.uCombatCalm.value +=
+      (targetCalm - this.groundMat.uniforms.uCombatCalm.value) * Math.min(1, dt * 4.0);
 
     const gLum =
       0.299 * this.groundMat.uniforms.uBaseColor.value.r +
