@@ -103,7 +103,7 @@ export class VerdictScrollModal {
         <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:4px">
           ${nextBtnHtml}
           <button class="${nextBtnHtml ? "pace-btn verdict-sec-btn" : "primary-ink-btn"}" data-retry>再次历练</button>
-          <button class="pace-btn verdict-sec-btn" data-menu>返回洞府整备</button>
+          <button class="pace-btn verdict-sec-btn" data-menu>返回云深仙镇</button>
         </div>
       </div>
     `;

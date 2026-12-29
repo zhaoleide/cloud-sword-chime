@@ -1,8 +1,20 @@
 import * as THREE from "three";
 import { GameEngine } from "./core/GameEngine";
-import type { ArtId, DifficultyId, FusionId, HudSnapshot, MeridianId, SecretRealmId, StageId } from "./types";
+import type {
+  ArtId,
+  CameraPitchMode,
+  CavePanelTab,
+  DifficultyId,
+  FusionId,
+  HudSnapshot,
+  MeridianId,
+  NpcId,
+  SecretRealmId,
+  StageId,
+} from "./types";
 import { BambooSlipModal } from "./ui/BambooSlipModal";
 import { CaveAbodeMenu } from "./ui/CaveAbodeMenu";
+import { DialogueModal } from "./ui/DialogueModal";
 import { HudOverlay } from "./ui/HudOverlay";
 import { PauseScrollModal } from "./ui/PauseScrollModal";
 import { TouchControls } from "./ui/TouchControls";
@@ -56,7 +68,7 @@ declare global {
       summonBoss: (force?: boolean) => boolean;
       extractRun: () => void;
       castTreasure: (slotIdx: 0 | 1) => boolean;
-      setCaveTab: (tab: "campaign" | "secret_realms" | "equipment" | "skills" | "treasures" | "cultivation", sub?: "meridians" | "roots" | "records") => void;
+      setCaveTab: (tab: CavePanelTab, sub?: "meridians" | "roots" | "records") => void;
       setRpgProfile: (opts: {
         level?: number;
         realmIndex?: number;
@@ -66,6 +78,18 @@ declare global {
         grantSampleGear?: boolean;
       }) => void;
       dropSampleLoot: () => void;
+      // v6.0 Town, NPCs, Quests, Camera & Map hooks
+      enterTown: (openPanel?: boolean, tab?: CavePanelTab) => void;
+      openTownPanel: (tab?: CavePanelTab) => void;
+      closeTownPanel: () => void;
+      interactNpc: (id: NpcId) => void;
+      closeDialogue: () => void;
+      claimQuest: () => boolean;
+      setCameraPitch: (mode: CameraPitchMode) => void;
+      setCameraZoom: (zoom: number) => void;
+      toggleFullMap: (force?: boolean) => void;
+      openChest: (id: string) => boolean;
+      smashBreakablesInRadius: (x: number, z: number, radius: number) => number;
     };
   }
 }
@@ -169,6 +193,14 @@ async function bootstrap(): Promise<void> {
       onCastTreasure: (idx) => engineRef?.castTreasure(idx),
       onSummonBoss: () => engineRef?.summonChapterBoss(),
       onExtract: () => engineRef?.extractRun(),
+      onOpenTownTab: (tab) => engineRef?.openTownPanel(tab),
+      onCycleCameraPitch: () => engineRef?.cycleCameraPitch(),
+      onInteract: () => engineRef?.interactNearest(),
+      onClaimQuest: () => engineRef?.claimActiveQuest(),
+      onOpenQuestTarget: () => engineRef?.goToQuestTarget(),
+      onToggleFullMap: () => engineRef?.toggleFullMap(),
+      onTownMapNpcClick: (id) => engineRef?.interactNpc(id),
+      onTownMapPortalClick: () => engineRef?.openTownPanel("campaign"),
     }
   );
   const bamboo = new BambooSlipModal(
@@ -179,9 +211,10 @@ async function bootstrap(): Promise<void> {
     onResume: () => engineRef?.togglePause(),
     onToggleMute: () => engineRef?.toggleMute(),
     onRetry: () => engineRef?.startNewRun(),
-    onMenu: () => engineRef?.returnToMenu(),
+    onMenu: () => engineRef?.enterTown(false),
     onSetDifficulty: (diff) => engineRef?.setDifficulty(diff),
     onExtract: () => engineRef?.extractRun(),
+    onSetCameraPitch: (mode) => engineRef?.setCameraPitch(mode),
   });
   const cave = new CaveAbodeMenu({
     onStart: () => engineRef?.startNewRun(),
@@ -215,10 +248,17 @@ async function bootstrap(): Promise<void> {
     onRelicAction: (id) => engineRef?.relicAction(id),
     onExportSave: () => engineRef?.exportSaveCode() ?? "",
     onImportSave: (code) => engineRef?.importSaveCode(code) ?? false,
+    onCloseToTown: () => engineRef?.closeTownPanel(),
+  });
+  const dialogueModal = new DialogueModal({
+    onClose: () => engineRef?.closeDialogue(),
+    onOpenCaveTab: (tab) => engineRef?.openTownPanel(tab),
+    onClaimQuest: () => engineRef?.claimActiveQuest(),
+    onGoQuestTarget: () => engineRef?.goToQuestTarget(),
   });
   const verdict = new VerdictScrollModal(
     () => engineRef?.startNewRun(),
-    () => engineRef?.returnToMenu(),
+    () => engineRef?.enterTown(false),
     () => engineRef?.startNextChapter()
   );
   const touch = new TouchControls(
@@ -231,16 +271,22 @@ async function bootstrap(): Promise<void> {
   uiRoot.appendChild(bamboo.root);
   uiRoot.appendChild(pauseModal.root);
   uiRoot.appendChild(cave.root);
+  uiRoot.appendChild(dialogueModal.root);
   uiRoot.appendChild(verdict.root);
 
   const handleHudUpdate = (snap: HudSnapshot) => {
     hud.render(snap);
-    touch.setVisible(snap.mode === "playing");
+    touch.setVisible(
+      snap.mode === "playing" ||
+        (snap.mode === "town" && !snap.townPanelOpen && !snap.activeDialogue && !snap.fullMapOpen)
+    );
     bamboo.render(snap);
     pauseModal.render(snap);
     if (engineRef) {
-      cave.render(snap.mode === "menu", engineRef.save.snapshot);
+      const showCave = snap.mode === "menu" || (snap.mode === "town" && Boolean(snap.townPanelOpen));
+      cave.render(showCave, engineRef.save.snapshot, snap.mode === "town");
     }
+    dialogueModal.render(snap.activeDialogue ?? null);
     verdict.render(snap);
   };
 
@@ -284,8 +330,8 @@ async function bootstrap(): Promise<void> {
     { onHudUpdate: handleHudUpdate }
   );
   engineRef = engine;
+  engine.onTownTabChange = (tab) => cave.setTab(tab);
   uiRoot.insertBefore(engine.combatText.canvas, uiRoot.firstChild);
-  cave.render(true, engine.save.snapshot);
   engine.start();
 
   // Deterministic automation hooks
@@ -374,9 +420,24 @@ async function bootstrap(): Promise<void> {
     summonBoss: (force = false) => engine.summonChapterBoss(force),
     extractRun: () => engine.extractRun(),
     castTreasure: (idx) => engine.castTreasure(idx),
-    setCaveTab: (tab, sub) => cave.setTab(tab, sub),
+    setCaveTab: (tab, sub) => {
+      if (engine.mode === "town") engine.openTownPanel(tab);
+      cave.setTab(tab, sub);
+    },
     setRpgProfile: (opts) => engine.debugSetRpgProfile(opts),
     dropSampleLoot: () => engine.debugDropSampleLoot(),
+    // v6.0 hooks
+    enterTown: (openPanel = false, tab) => engine.enterTown(openPanel, tab),
+    openTownPanel: (tab) => engine.openTownPanel(tab),
+    closeTownPanel: () => engine.closeTownPanel(),
+    interactNpc: (id) => engine.interactNpc(id),
+    closeDialogue: () => engine.closeDialogue(),
+    claimQuest: () => engine.claimActiveQuest(),
+    setCameraPitch: (mode) => engine.setCameraPitch(mode),
+    setCameraZoom: (zoom) => engine.setCameraZoom(zoom),
+    toggleFullMap: (force) => engine.toggleFullMap(force),
+    openChest: (id) => engine.openChest(id),
+    smashBreakablesInRadius: (x, z, radius) => engine.smashBreakablesInRadius(x, z, radius),
   };
 }
 

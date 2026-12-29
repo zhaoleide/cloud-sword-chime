@@ -61,6 +61,8 @@ export class HordeManager {
   private lastPlayerZ = 0;
   private readonly queryBuf: number[] = [];
 
+  obstacleResolver: ((x: number, z: number, radius: number) => { x: number; z: number }) | null = null;
+
   get animClock(): number {
     return this._animClock;
   }
@@ -870,6 +872,11 @@ export class HordeManager {
 
       m.x += m.vx * dt;
       m.z += m.vz * dt;
+      if (this.obstacleResolver) {
+        const res = this.obstacleResolver(m.x, m.z, m.radius);
+        m.x = res.x;
+        m.z = res.z;
+      }
       if (Math.abs(dx) > 0.08) m.facing = dx > 0 ? 1 : -1;
 
       const rr = Math.hypot(m.x, m.z);

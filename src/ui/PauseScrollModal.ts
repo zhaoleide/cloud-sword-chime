@@ -1,5 +1,6 @@
 import { DIFFICULTIES_DATA, DIFFICULTY_IDS } from "../data/rpgData";
-import type { DifficultyId, HudSnapshot } from "../types";
+import { CAMERA_PITCH_ORDER, CAMERA_PITCH_PRESETS } from "../data/worldContentData";
+import type { CameraPitchMode, DifficultyId, HudSnapshot } from "../types";
 import { formatDamageNum, renderDamageBreakdownHtml, renderSkillIcon } from "./skillIcons";
 
 function formatTime(sec: number): string {
@@ -17,6 +18,7 @@ export class PauseScrollModal {
   private onMenu: () => void;
   private onSetDifficulty?: (diff: DifficultyId) => void;
   private onExtract?: () => void;
+  private onSetCameraPitch?: (mode: CameraPitchMode) => void;
   private lastSig = "";
 
   constructor(handlers: {
@@ -26,6 +28,7 @@ export class PauseScrollModal {
     onMenu: () => void;
     onSetDifficulty?: (diff: DifficultyId) => void;
     onExtract?: () => void;
+    onSetCameraPitch?: (mode: CameraPitchMode) => void;
   }) {
     this.onResume = handlers.onResume;
     this.onToggleMute = handlers.onToggleMute;
@@ -33,6 +36,7 @@ export class PauseScrollModal {
     this.onMenu = handlers.onMenu;
     this.onSetDifficulty = handlers.onSetDifficulty;
     this.onExtract = handlers.onExtract;
+    this.onSetCameraPitch = handlers.onSetCameraPitch;
     this.root = document.createElement("div");
     this.root.className = "overlay-backdrop pointer-on";
     this.root.style.display = "none";
@@ -52,6 +56,7 @@ export class PauseScrollModal {
       snap.muted ? 1 : 0,
       snap.kills,
       snap.difficulty,
+      snap.cameraPitchMode ?? "scroll",
       Math.round(snap.metrics.totalDamage),
       snap.runLootSummary.equips,
       snap.runLootSummary.stones,
@@ -105,6 +110,13 @@ export class PauseScrollModal {
       return `<button type="button" class="diff-pill${active ? " active" : ""}" data-pause-diff="${did}" style="--dcol:${d.color}">${d.short}</button>`;
     }).join("");
 
+    const curPitch = snap.cameraPitchMode ?? "scroll";
+    const pitchRowHtml = CAMERA_PITCH_ORDER.map((pid) => {
+      const p = CAMERA_PITCH_PRESETS[pid];
+      const active = curPitch === pid;
+      return `<button type="button" class="diff-pill pitch-pill${active ? " active" : ""}" data-pause-pitch="${pid}">${p.short}</button>`;
+    }).join("");
+
     const loot = snap.runLootSummary;
     const lootLine = `装备 ${loot.equips} · 秘籍 ${loot.tomes} · 法宝 ${loot.treasures} · 灵石 +${loot.stones} · 玄铁 +${loot.iron} · 破境丹 +${loot.pills}`;
 
@@ -153,6 +165,12 @@ export class PauseScrollModal {
           <span class="pause-diff-hint">${DIFFICULTIES_DATA[snap.difficulty].desc}</span>
         </div>
 
+        <div class="pause-diff-bar pause-pitch-bar">
+          <span class="pause-diff-label">镜头俯角 (V)</span>
+          <div class="diff-pills">${pitchRowHtml}</div>
+          <span class="pause-diff-hint">鼠标滚轮可随时自由缩放远近</span>
+        </div>
+
         <div class="pause-loot-bar">此行已获（全数实时落袋）：${lootLine}</div>
 
         <div class="pause-grid">
@@ -185,7 +203,7 @@ export class PauseScrollModal {
           <button class="pace-btn pause-sec-btn is-gold-outline" data-pause-extract>满载归山（保留收获）</button>
           <button class="pace-btn pause-sec-btn" data-pause-mute>${snap.muted ? "开启雅乐" : "静心静音"}</button>
           <button class="pace-btn pause-sec-btn" data-pause-retry>重入此境</button>
-          <button class="pace-btn pause-sec-btn" data-pause-menu>返回洞府</button>
+          <button class="pace-btn pause-sec-btn" data-pause-menu>返回云深仙镇</button>
         </div>
       </div>
     `;
@@ -198,6 +216,11 @@ export class PauseScrollModal {
     this.root.querySelectorAll("[data-pause-diff]").forEach((el) => {
       el.addEventListener("click", () => {
         this.onSetDifficulty?.((el as HTMLElement).dataset.pauseDiff as DifficultyId);
+      });
+    });
+    this.root.querySelectorAll("[data-pause-pitch]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.onSetCameraPitch?.((el as HTMLElement).dataset.pausePitch as CameraPitchMode);
       });
     });
   }

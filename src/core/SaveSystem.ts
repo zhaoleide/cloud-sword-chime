@@ -24,15 +24,19 @@ import {
   TREASURES_DATA,
 } from "../data/rpgData";
 import { STAGE_IDS } from "../data/stagesData";
+import { getNextQuestId, getQuestById } from "../data/worldContentData";
 import type {
   ArtId,
   AutoSalvageRarity,
+  CameraPitchMode,
   DifficultyId,
   EquipSlot,
   EquipmentItem,
   FusionId,
   MeridianId,
   PaceMode,
+  QuestObjective,
+  QuestObjectiveType,
   RealmId,
   RelicId,
   RootId,
@@ -99,6 +103,13 @@ export function createDefaultSave(): SaveData {
       sword_box: 1,
     },
     equippedTreasures: ["sword_box", null],
+    // v6.0 Town, Quest & Camera persistence
+    activeQuestId: "q01_mortal_oath",
+    questAccepted: true,
+    questProgress: {},
+    completedQuests: [],
+    cameraPitchMode: "scroll",
+    cameraZoom: 1.0,
   };
 }
 
@@ -344,6 +355,31 @@ export class SaveSystem {
       autoSalvageMaxRarity: autoSalvage,
       unlockedTreasures,
       equippedTreasures: [t0, t1],
+      // v6.0 Town, Quest & Camera persistence
+      activeQuestId:
+        parsed.activeQuestId === null
+          ? null
+          : typeof parsed.activeQuestId === "string" && getQuestById(parsed.activeQuestId)
+            ? parsed.activeQuestId
+            : "q01_mortal_oath",
+      questAccepted: parsed.questAccepted !== false,
+      questProgress:
+        parsed.questProgress && typeof parsed.questProgress === "object"
+          ? Object.fromEntries(
+              Object.entries(parsed.questProgress).filter(([, v]) => Number.isFinite(Number(v))).map(([k, v]) => [k, Math.max(0, Math.floor(Number(v)))])
+            )
+          : {},
+      completedQuests: Array.isArray(parsed.completedQuests)
+        ? Array.from(new Set(parsed.completedQuests.filter((id): id is string => typeof id === "string")))
+        : [],
+      cameraPitchMode:
+        parsed.cameraPitchMode === "diablo" || parsed.cameraPitchMode === "tactical"
+          ? parsed.cameraPitchMode
+          : "scroll",
+      cameraZoom:
+        Number.isFinite(Number(parsed.cameraZoom))
+          ? Math.max(0.72, Math.min(1.48, Number(parsed.cameraZoom)))
+          : 1.0,
     };
   }
 
@@ -644,6 +680,7 @@ export class SaveSystem {
     this.data.swordSouls -= cost.stones;
     this.data.refineIron -= cost.iron;
     this.data.equipEnhanceLevels[slot] = cur + 1;
+    this.recordQuestEvent("enhance_any", 1);
     this.save();
     return true;
   }
@@ -914,6 +951,109 @@ export class SaveSystem {
       }
     }
     this.save();
+  }
+
+  // ====== v6.0 Camera & Main Story Quest Chain ======
+  setCameraPitchMode(mode: CameraPitchMode): void {
+    this.data.cameraPitchMode = mode;
+    this.save();
+  }
+
+  setCameraZoom(zoom: number): void {
+    this.data.cameraZoom = Math.max(0.72, Math.min(1.48, Number(zoom.toFixed(2))));
+    this.save();
+  }
+
+  getQuestObjectiveProgress(obj: QuestObjective): number {
+    const prog = this.data.questProgress ?? {};
+    if (obj.type === "clear_stage" && obj.stageId) {
+      return this.data.clearedChapters.includes(obj.stageId) ? obj.target : 0;
+    }
+    if (obj.type === "reach_realm" && obj.realmIndex !== undefined) {
+      return this.data.rpgRealmIndex >= obj.realmIndex ? obj.target : 0;
+    }
+    if (obj.type === "enhance_any") {
+      const anyEnh = Object.values(this.data.equipEnhanceLevels).some((lv) => lv > 0);
+      return anyEnh ? obj.target : prog[obj.id] ?? 0;
+    }
+    if (obj.type === "secret_realm_run") {
+      const anyWave = Object.values(this.data.maxSecretWave).some((w) => w > 0);
+      return Math.max(anyWave ? 1 : 0, prog[obj.id] ?? 0);
+    }
+    return prog[obj.id] ?? 0;
+  }
+
+  isActiveQuestReady(): boolean {
+    const q = getQuestById(this.data.activeQuestId ?? null);
+    if (!q) return false;
+    return q.objectives.every((obj) => this.getQuestObjectiveProgress(obj) >= obj.target);
+  }
+
+  recordQuestEvent(type: QuestObjectiveType, amount = 1): boolean {
+    const q = getQuestById(this.data.activeQuestId ?? null);
+    if (!q) return false;
+    const wasReady = this.isActiveQuestReady();
+    if (!this.data.questProgress) this.data.questProgress = {};
+    let changed = false;
+    for (const obj of q.objectives) {
+      if (obj.type !== type) continue;
+      if (type === "clear_stage" || type === "reach_realm") continue;
+      const cur = this.data.questProgress[obj.id] ?? 0;
+      if (cur < obj.target) {
+        this.data.questProgress[obj.id] = Math.min(obj.target, cur + amount);
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+    return !wasReady && this.isActiveQuestReady();
+  }
+
+  claimActiveQuestReward(): { ok: boolean; rewardText: string; nextQuestTitle: string | null } {
+    const q = getQuestById(this.data.activeQuestId ?? null);
+    if (!q || !this.isActiveQuestReady()) {
+      return { ok: false, rewardText: "", nextQuestTitle: null };
+    }
+    const r = q.rewards;
+    const parts: string[] = [];
+    if (r.stones > 0) {
+      this.data.swordSouls += r.stones;
+      parts.push(`灵石+${r.stones}`);
+    }
+    if (r.iron > 0) {
+      this.data.refineIron += r.iron;
+      parts.push(`玄铁+${r.iron}`);
+    }
+    if (r.pills > 0) {
+      this.data.breakthroughPills += r.pills;
+      parts.push(`破境丹+${r.pills}`);
+    }
+    if (r.dao > 0) {
+      this.data.daoPoints += r.dao;
+      parts.push(`悟道点+${r.dao}`);
+    }
+    if (r.essence && r.essence > 0) {
+      this.data.treasureEssence += r.essence;
+      parts.push(`灵粹+${r.essence}`);
+    }
+    if (r.equipRarity) {
+      const item = generateEquipmentDrop(Math.max(this.data.playerLevel, q.recLevel), 1.0, {
+        guaranteedMin: r.equipRarity,
+      });
+      this.addEquipmentToBag(item);
+      parts.push(`【${EQUIP_RARITY_META[item.rarity].name}】${item.name}`);
+    }
+
+    if (!this.data.completedQuests) this.data.completedQuests = [];
+    if (!this.data.completedQuests.includes(q.id)) {
+      this.data.completedQuests.push(q.id);
+    }
+    const nextId = getNextQuestId(q.id);
+    this.data.activeQuestId = nextId;
+    this.data.questAccepted = true;
+    this.data.questProgress = {};
+    this.save();
+    const nextQ = getQuestById(nextId);
+    return { ok: true, rewardText: parts.join(" · "), nextQuestTitle: nextQ?.title ?? null };
   }
 
   recordRun(record: VerdictRecord): void {

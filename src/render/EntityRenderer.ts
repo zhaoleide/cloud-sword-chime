@@ -645,6 +645,7 @@ export class EntityRenderer {
 
     const poseScaleBoost = this.activeActionPose === "cleave" ? 1.09 : this.activeActionPose === "meditate" ? 1.03 : 1.0;
     const hoverY =
+      player.y +
       (this.activeActionPose === "meditate" ? baseHover + 0.18 : baseHover) +
       Math.sin(elapsed * 2.5) * (0.08 + tierVal * 0.022);
     const moveAmt = player.state === "moving" || player.state === "dashing" ? 1 : 0;
@@ -670,7 +671,7 @@ export class EntityRenderer {
     this.immortalMat.uniforms.uSwordIntent.value = player.swordIntent;
 
     const shadowScale = 1 + tierVal * 0.07;
-    this.immortalShadow.position.set(player.x - 0.16 * shadowScale, 0.03, player.z - 0.18 * shadowScale);
+    this.immortalShadow.position.set(player.x - 0.16 * shadowScale, player.y + 0.03, player.z - 0.18 * shadowScale);
     this.immortalShadow.scale.set(shadowScale, shadowScale, 1);
 
     // 1a. Dash / cleave afterimage ghost trail (0 draw calls when inactive!)
@@ -739,7 +740,7 @@ export class EntityRenderer {
     this.immortalPedestalMesh.visible = showEvolution;
     if (showEvolution) {
       const pedScale = 0.95 + tierVal * 0.11 + burst * 0.12;
-      this.immortalPedestalMesh.position.set(player.x, 0.065, player.z);
+      this.immortalPedestalMesh.position.set(player.x, player.y + 0.065, player.z);
       this.immortalPedestalMesh.scale.setScalar(pedScale);
       this.immortalPedestalMat.uniforms.uTime.value = elapsed;
       this.immortalPedestalMat.uniforms.uFormTier.value = tierVal;
@@ -750,7 +751,7 @@ export class EntityRenderer {
     const showPillar = burst > 0.015;
     this.ascensionPillarMesh.visible = showPillar;
     if (showPillar) {
-      this.ascensionPillarMesh.position.set(player.x, 0.02, player.z);
+      this.ascensionPillarMesh.position.set(player.x, player.y + 0.02, player.z);
       this.ascensionPillarMesh.rotation.set(
         0,
         Math.atan2(camera.position.x - player.x, camera.position.z - player.z),

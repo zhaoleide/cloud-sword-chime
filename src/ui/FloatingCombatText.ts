@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { GroundLootSlot, SchoolId } from "../types";
+import type { GroundLootSlot, SchoolId, WorldLabelItem } from "../types";
 
 const MAX_POPUPS = 110;
 
@@ -230,14 +230,72 @@ export class FloatingCombatText {
     }
   }
 
+  private renderWorldLabels(labels: WorldLabelItem[], camera: THREE.PerspectiveCamera): void {
+    const ctx = this.ctx;
+    for (let i = 0; i < labels.length; i++) {
+      const lb = labels[i];
+      this.projVec.set(lb.x, lb.y, lb.z).project(camera);
+      if (this.projVec.z < -1 || this.projVec.z > 1) continue;
+      const sx = (this.projVec.x * 0.5 + 0.5) * this.cssW;
+      const sy = (-this.projVec.y * 0.5 + 0.5) * this.cssH;
+      if (sx < -60 || sx > this.cssW + 60 || sy < -40 || sy > this.cssH + 40) continue;
+
+      ctx.save();
+      ctx.font = lb.prominent
+        ? `700 13px "Noto Serif SC", "Songti SC", serif`
+        : `600 12px "Noto Serif SC", "Songti SC", serif`;
+      const tw = ctx.measureText(lb.text).width;
+      const subW = lb.subText ? (() => { ctx.font = `500 10px "Noto Serif SC", "Songti SC", serif`; return ctx.measureText(lb.subText!).width; })() : 0;
+      const bw = Math.max(tw, subW) + 16;
+      const bh = lb.subText ? 34 : 22;
+      ctx.fillStyle = lb.prominent ? "rgba(24, 28, 34, 0.90)" : "rgba(22, 24, 28, 0.78)";
+      ctx.strokeStyle = lb.color;
+      ctx.lineWidth = lb.prominent ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.roundRect(sx - bw * 0.5, sy - bh * 0.5, bw, bh, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#F9F2E2";
+      ctx.font = lb.prominent
+        ? `700 13px "Noto Serif SC", "Songti SC", serif`
+        : `600 12px "Noto Serif SC", "Songti SC", serif`;
+      ctx.fillText(lb.text, sx, lb.subText ? sy - 6 : sy + 0.5);
+      if (lb.subText) {
+        ctx.font = `500 10px "Noto Serif SC", "Songti SC", serif`;
+        ctx.fillStyle = lb.color;
+        ctx.fillText(lb.subText, sx, sy + 9);
+      }
+
+      if (lb.badge) {
+        const by = sy - bh * 0.5 - 12;
+        ctx.fillStyle = lb.badge === "?" ? "#D9A82C" : lb.badge === "!" ? "#D94B2B" : "#2B7A78";
+        ctx.strokeStyle = "#FFF8E6";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(sx, by, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = lb.badge === "?" ? "#1E1912" : "#FFF8E6";
+        ctx.font = `700 12px sans-serif`;
+        ctx.fillText(lb.badge, sx, by + 0.5);
+      }
+      ctx.restore();
+    }
+  }
+
   updateAndRender(
     dt: number,
     camera: THREE.PerspectiveCamera,
     visible: boolean,
-    groundLoot?: GroundLootSlot[]
+    groundLoot?: GroundLootSlot[],
+    worldLabels?: WorldLabelItem[]
   ): void {
     if (!visible) {
       if (this.activeCount > 0) this.clear(false);
+      else this.ctx.clearRect(0, 0, this.cssW, this.cssH);
       return;
     }
     this.normalThrottleClock += dt;
@@ -246,6 +304,10 @@ export class FloatingCombatText {
 
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.cssW, this.cssH);
+
+    if (worldLabels && worldLabels.length > 0) {
+      this.renderWorldLabels(worldLabels, camera);
+    }
 
     if (groundLoot && groundLoot.length > 0) {
       this.renderGroundLootLabels(groundLoot, camera);
