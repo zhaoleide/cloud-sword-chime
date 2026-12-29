@@ -111,11 +111,15 @@ float starLayer(vec2 uv, float scale, float seed) {
 void main() {
   vec2 p = vWorldPos.xz;
   float dist = length(p);
+  if (dist > uArenaRadius + 24.0) discard;
   float ang = atan(p.y, p.x);
 
-  float fiberA = fbm(p * 0.28 + vec2(uTime * 0.006, 0.0));
-  float fiberB = vnoise(p * 4.2);
-  float paperGrain = (fiberA - 0.5) * 0.07 + (fiberB - 0.5) * 0.03;
+  vec2 fwP = fwidth(p);
+  float pxFootprint = max(fwP.x, fwP.y);
+  float detailFade = 1.0 - smoothstep(0.08, 0.32, pxFootprint);
+  float fiberA = vnoise(p * 0.28) * 0.7 + vnoise(p * 0.72) * 0.3;
+  float fiberB = vnoise(p * 4.2) * detailFade;
+  float paperGrain = (fiberA - 0.5) * 0.065 + (fiberB - 0.5) * 0.025;
 
   vec3 col = uBaseColor;
   float allowGlow = 0.0;
@@ -402,21 +406,26 @@ void main() {
   else if (uGroundStyle > 7.5 && uGroundStyle < 8.5) stoneWeight = 0.48;
   else if (uGroundStyle > 9.5 && uGroundStyle < 10.5) stoneWeight = 0.42;
   if (stoneWeight > 0.01) {
-    float row = floor(p.y / 3.6);
-    vec2 sp = vec2(p.x + mod(row, 2.0) * 2.4, p.y);
-    vec2 cellId = floor(vec2(sp.x / 4.8, sp.y / 3.6));
-    vec2 tileUv = fract(vec2(sp.x / 4.8, sp.y / 3.6));
-    float seamD = min(min(tileUv.x, 1.0 - tileUv.x) * 4.8, min(tileUv.y, 1.0 - tileUv.y) * 3.6);
-    float chisel = (vnoise(p * 1.9 + 5.7) - 0.5) * 0.07;
-    float groove = (1.0 - smoothstep(0.02, 0.14, seamD + chisel)) * stoneWeight;
-    float bevel = (1.0 - smoothstep(0.10, 0.28, seamD)) * (1.0 - groove) * stoneWeight;
-    float tileVar = (hash21(cellId + 3.1) - 0.5) * 0.055 * stoneWeight;
-    float microSpec = (vnoise(p * 5.2) - 0.5) * 0.032 * stoneWeight;
-    float mossBit = smoothstep(0.68, 0.90, fbm(p * 0.35 + 14.2)) * groove * 0.55;
-    float baseLum = dot(col, vec3(0.299, 0.587, 0.114));
-    col *= (1.0 + tileVar + microSpec - bevel * 0.07);
-    col = mix(col, col * (baseLum > 0.25 ? 0.72 : 0.56), groove * 0.55);
-    col = mix(col, vec3(0.20, 0.28, 0.21), mossBit * (uGroundStyle < 0.5 ? 0.55 : 0.18));
+    float tileAA = 1.0 - smoothstep(0.16, 0.58, pxFootprint);
+    stoneWeight *= tileAA;
+    if (stoneWeight > 0.01) {
+      float row = floor(p.y / 3.6);
+      vec2 sp = vec2(p.x + mod(row, 2.0) * 2.4, p.y);
+      vec2 cellId = floor(vec2(sp.x / 4.8, sp.y / 3.6));
+      vec2 tileUv = fract(vec2(sp.x / 4.8, sp.y / 3.6));
+      float seamD = min(min(tileUv.x, 1.0 - tileUv.x) * 4.8, min(tileUv.y, 1.0 - tileUv.y) * 3.6);
+      float chisel = (vnoise(p * 1.9 + 5.7) - 0.5) * 0.07 * detailFade;
+      float aaPad = pxFootprint * 1.35;
+      float groove = (1.0 - smoothstep(0.02, 0.14 + aaPad, seamD + chisel)) * stoneWeight;
+      float bevel = (1.0 - smoothstep(0.10, 0.28 + aaPad, seamD)) * (1.0 - groove) * stoneWeight;
+      float tileVar = (hash21(cellId + 3.1) - 0.5) * 0.055 * stoneWeight;
+      float microSpec = (vnoise(p * 5.2) - 0.5) * 0.032 * stoneWeight * detailFade;
+      float mossBit = smoothstep(0.68, 0.90, fbm(p * 0.35 + 14.2)) * groove * 0.55;
+      float baseLum = dot(col, vec3(0.299, 0.587, 0.114));
+      col *= (1.0 + tileVar + microSpec - bevel * 0.07);
+      col = mix(col, col * (baseLum > 0.25 ? 0.72 : 0.56), groove * 0.55);
+      col = mix(col, vec3(0.20, 0.28, 0.21), mossBit * (uGroundStyle < 0.5 ? 0.55 : 0.18));
+    }
   }
 
   // 12-light GPU dynamic skill point illumination across terrain
@@ -497,12 +506,13 @@ varying vec2 vUv;
 varying vec3 vWorldPos;
 ${NOISE_GLSL}
 void main() {
+  float r = length(vWorldPos.xz);
+  if (r < uArenaRadius * 0.90 || r > 1030.0) discard;
   vec2 q = vWorldPos.xz * 0.012 + vec2(uTime * uDrift * 0.04, -uTime * uDrift * 0.022);
   float n1 = fbm(q);
   float n2 = fbm(q * 1.9 + vec2(n1 * 1.4, uTime * 0.02));
   float mist = smoothstep(0.28, 0.82, n2);
   vec3 col = mix(uColorB, uColorA, mist);
-  float r = length(vWorldPos.xz);
   float innerClear = smoothstep(uArenaRadius * 0.92, uArenaRadius * 1.25, r);
   float edgeFade = 1.0 - smoothstep(640.0, 1020.0, r);
   float alpha = mist * uOpacity * innerClear * edgeFade;
@@ -2604,29 +2614,31 @@ void main() {
   vec3 lightDir = normalize(vec3(0.45, 0.85, 0.42));
   vec3 nrm = normalize(vNormal);
   float ndl = max(0.0, dot(nrm, lightDir));
+  float fwW = max(length(fwidth(vWorldPos.xz)), fwidth(vWorldPos.y));
+  float seamAA = 1.0 - smoothstep(0.05, 0.22, fwW);
   vec3 baseCol = vTint;
 
   if (vMatType > 2.5) {
     // 3: Song-Yuan building facade wall (青砖勒脚 + 粉墙木构 + 彩绘额枋斗拱 + 檐下暗影带)
     if (abs(nrm.y) < 0.7) {
       vec3 fac = texture2D(uFacadeTex, vec2(vUv.x * 2.0, vUv.y)).rgb;
-      float microGrain = (fbm(vWorldPos.xz * 0.35 + vWorldPos.y * 0.25) - 0.5) * 0.06;
+      float microGrain = (fbm(vWorldPos.xz * 0.35 + vWorldPos.y * 0.25) - 0.5) * 0.06 * seamAA;
       baseCol = vTint * fac * (mix(0.54, 1.04, ndl) + microGrain);
     } else {
-      float topGrain = (fbm(vWorldPos.xz * 0.38) - 0.5) * 0.08;
+      float topGrain = (fbm(vWorldPos.xz * 0.38) - 0.5) * 0.08 * seamAA;
       baseCol = vTint * (mix(0.48, 0.92, ndl) + topGrain);
     }
   } else if (vMatType > 1.5) {
     // 2: Warm horizontal timber floorboards (decks/bridges) & lacquered cylindrical columns (vertical sides)
     if (abs(nrm.y) > 0.6) {
-      float plankSeam = smoothstep(0.44, 0.50, abs(fract(vWorldPos.x * 1.15) - 0.5)) * 0.24;
-      float boardCross = smoothstep(0.48, 0.50, abs(fract(vWorldPos.z * 0.22 + floor(vWorldPos.x * 1.15) * 0.37) - 0.5)) * 0.14;
-      float grain = (fbm(vec2(vWorldPos.x * 0.35, vWorldPos.z * 2.4)) - 0.5) * 0.14;
+      float plankSeam = smoothstep(0.44, 0.50, abs(fract(vWorldPos.x * 1.15) - 0.5)) * 0.24 * seamAA;
+      float boardCross = smoothstep(0.48, 0.50, abs(fract(vWorldPos.z * 0.22 + floor(vWorldPos.x * 1.15) * 0.37) - 0.5)) * 0.14 * seamAA;
+      float grain = (fbm(vec2(vWorldPos.x * 0.35, vWorldPos.z * 2.4)) - 0.5) * 0.14 * seamAA;
       float toneVar = (hash21(vec2(floor(vWorldPos.x * 1.15), 1.3)) - 0.5) * 0.10;
       float woodShade = mix(0.50, 0.98, ndl) + grain + toneVar - plankSeam - boardCross;
       baseCol = vTint * woodShade;
     } else {
-      float vGrain = (fbm(vec2(vUv.x * 10.0, vWorldPos.y * 0.85)) - 0.5) * 0.12;
+      float vGrain = (fbm(vec2(vUv.x * 10.0, vWorldPos.y * 0.85)) - 0.5) * 0.12 * seamAA;
       float bottomAO = mix(0.76, 1.0, smoothstep(0.0, 0.14, vUv.y));
       float topAO = mix(1.0, 0.72, smoothstep(0.86, 1.0, vUv.y));
       float stoneBaseMix = (1.0 - smoothstep(0.08, 0.13, vUv.y));
@@ -2638,33 +2650,25 @@ void main() {
     // 1: Song-Yuan axe-cut ink rock (斧劈皴) for cliffs, crags & cave archways (no square tiles!)
     float strata = (fbm(vec2(vWorldPos.x * 0.22 + vWorldPos.z * 0.22, vWorldPos.y * 0.08)) - 0.5) * 0.24;
     float crackField = abs(fbm(vec2(vWorldPos.x * 0.48 - vWorldPos.z * 0.38, vWorldPos.y * 0.14)) - 0.5);
-    float fissure = (1.0 - smoothstep(0.0, 0.065, crackField)) * 0.28;
+    float fissure = (1.0 - smoothstep(0.0, 0.065, crackField)) * 0.28 * seamAA;
     float mossMask = smoothstep(0.55, 0.92, nrm.y) * smoothstep(0.35, 0.72, fbm(vWorldPos.xz * 0.18));
     float rockShade = mix(0.38, 0.94, ndl) + strata - fissure;
     baseCol = mix(vTint * rockShade, mix(vTint, vec3(0.24, 0.36, 0.30), 0.48) * mix(0.55, 0.96, ndl), mossMask * 0.52);
   } else {
     // 0: Carved Song-Yuan architecture stone plinths, stairs, fortress walls & balustrades
-    float grain = (fbm(vWorldPos.xz * 0.42 + vWorldPos.y * 0.35) - 0.5) * 0.14;
+    float grain = (fbm(vWorldPos.xz * 0.42 + vWorldPos.y * 0.35) - 0.5) * 0.12 * seamAA;
     float edgeX = abs(fract(vWorldPos.x * 0.25) - 0.5);
     float edgeZ = abs(fract(vWorldPos.z * 0.25) - 0.5);
     float edgeY = abs(fract(vWorldPos.y * 0.5) - 0.5);
-    float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.22;
+    float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.22 * seamAA;
     float contactAO = mix(0.84, 1.0, smoothstep(0.0, 0.22, vUv.y));
     float baseShade = (mix(0.44, 0.96, ndl) + grain - seam) * contactAO;
     baseCol = vTint * baseShade;
   }
 
   vec3 fogged = mix(baseCol, uFogColor, smoothstep(130.0, 480.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.54);
-
-  // Foreground occlusion fade when tall pillars/arches sit directly between camera and player
-  float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
-  float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
-                 * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
-  float nearX = 1.0 - smoothstep(2.0, 5.4, abs(vWorldPos.x - uPlayerPos.x));
-  float occFade = isTall * inFrontZ * nearX;
-  float alpha = mix(1.0, 0.30, occFade);
   float maxBright = mix(0.86, 0.72, uDarkMix);
-  gl_FragColor = vec4(min(fogged, vec3(maxBright)), alpha);
+  gl_FragColor = vec4(min(fogged, vec3(maxBright)), 1.0);
 }
 `;
 
@@ -2721,17 +2725,11 @@ void main() {
     vec3 darkWood = tex * vec3(0.88, 0.78, 0.68) * (0.62 + 0.42 * ndl);
     col = mix(paneGlow, darkWood, woodMask);
   } else {
-    // 0: Gilt ridge beam, finial, plaque border, beacon & brazier accents
-    col = vTint * (0.68 + 0.44 * ndl) * pulse;
+    // 0: Steady gilt platform trims, ridge beams, finials & plaque borders (zero pulsing shimmer!)
+    col = vTint * (0.72 + 0.40 * ndl);
   }
 
-  float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
-  float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
-                 * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
-  float nearX = 1.0 - smoothstep(2.0, 5.4, abs(vWorldPos.x - uPlayerPos.x));
-  float occFade = isTall * inFrontZ * nearX;
-  float alpha = mix(1.0, 0.25, occFade);
-  gl_FragColor = vec4(min(col, vec3(1.18)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.18)), 1.0);
 }
 `;
 
@@ -2820,6 +2818,7 @@ void main() {
 
   float shoreR = oceanLandRim(ang, uRimStyle, uArenaRadius, uHasBay);
   float outFromShore = dist - shoreR;
+  if (outFromShore < -12.0) discard;
 
   float w1 = fbm(p * 0.022 + vec2(uTime * 0.045, -uTime * 0.028));
   float w2 = fbm(p * 0.048 - vec2(uTime * 0.032, uTime * 0.055) + vec2(w1 * 1.1));
@@ -2907,15 +2906,8 @@ void main() {
   }
 
   vec3 fogged = mix(baseCol, uFogColor, smoothstep(140.0, 520.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.56);
-
-  float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
-  float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
-                 * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
-  float nearX = 1.0 - smoothstep(2.0, 5.4, abs(vWorldPos.x - uPlayerPos.x));
-  float occFade = isTall * inFrontZ * nearX;
-  float alpha = mix(1.0, 0.24, occFade);
   float maxBright = mix(0.88, 0.76, uDarkMix);
-  gl_FragColor = vec4(min(fogged, vec3(maxBright)), alpha);
+  gl_FragColor = vec4(min(fogged, vec3(maxBright)), 1.0);
 }
 `;
 

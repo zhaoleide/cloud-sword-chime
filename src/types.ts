@@ -563,6 +563,7 @@ export interface SaveData {
   completedQuests?: string[];
   cameraPitchMode?: CameraPitchMode;
   cameraZoom?: number;
+  qualityPreset?: QualityPreset;
 }
 
 export interface MonsterSlot {
@@ -895,6 +896,8 @@ export interface HudSnapshot {
   currentRegionName?: string;
   mapOverlayData?: MapOverlayData;
   swordFlight?: boolean;
+  qualityPreset?: QualityPreset;
+  qualityLabel?: string;
 }
 
 export interface DebugGameState {
@@ -1042,6 +1045,7 @@ export interface DebugGameState {
 
 // ====== v6.0 Town, NPCs, Main Quest Chain, 3D Terrain, Exploration & Camera Types ======
 export type CameraPitchMode = "scroll" | "diablo" | "tactical";
+export type QualityPreset = "performance" | "balanced" | "ultra";
 
 export type NpcId =
   | "elder_xuanji"

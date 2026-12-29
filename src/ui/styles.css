@@ -117,11 +117,10 @@ body,
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: rgba(239, 233, 220, 0.62);
+  background: rgba(239, 233, 220, 0.88);
   border: 1px solid var(--paper-border);
   padding: 6px 12px;
   border-radius: 4px;
-  backdrop-filter: blur(4px);
 }
 .hud-realm-name {
   font-size: 16px;
@@ -146,7 +145,7 @@ body,
 }
 
 .hud-pill {
-  background: rgba(239, 233, 220, 0.66);
+  background: rgba(239, 233, 220, 0.88);
   border: 1px solid var(--paper-border);
   border-radius: 4px;
   padding: 6px 12px;
@@ -154,7 +153,6 @@ body,
   letter-spacing: 0.08em;
   color: var(--ink-dark);
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(4px);
 }
 
 .seal-btn {
@@ -214,14 +212,13 @@ body,
 }
 .ink-compass-tag {
   padding: 2px 9px;
-  background: rgba(239, 233, 220, 0.82);
+  background: rgba(239, 233, 220, 0.90);
   border: 1px solid var(--paper-border);
   border-radius: 3px;
   font-size: 11px;
   letter-spacing: 0.12em;
   color: var(--ink-dark);
   white-space: nowrap;
-  backdrop-filter: blur(3px);
 }
 .ink-compass-wrap.is-dark .ink-compass-canvas {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
@@ -343,8 +340,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(20, 24, 26, 0.28);
-  backdrop-filter: blur(4px);
+  background: rgba(20, 24, 26, 0.42);
 }
 .overlay-backdrop.menu-vista {
   background: linear-gradient(180deg, rgba(222, 215, 198, 0.0) 0%, rgba(28, 34, 36, 0.14) 100%);
@@ -1165,10 +1161,9 @@ body,
   gap: 5px;
   padding: 5px 7px;
   border-radius: 5px;
-  background: rgba(239, 233, 220, 0.80);
+  background: rgba(239, 233, 220, 0.90);
   border: 1px solid rgba(58, 52, 42, 0.32);
   box-shadow: 0 3px 12px rgba(18, 22, 24, 0.16);
-  backdrop-filter: blur(4px);
 }
 .dock-sep {
   width: 1px;
@@ -3233,21 +3228,24 @@ body,
 }
 
 .hud-flight-pill,
+.hud-quality-pill,
 .hud-pitch-pill,
 .hud-map-pill {
   padding: 5px 10px;
   border-radius: 4px;
   border: 1px solid rgba(58, 52, 42, 0.42);
-  background: rgba(242, 236, 222, 0.86);
+  background: rgba(242, 236, 222, 0.90);
   color: var(--ink-dark);
   font-family: var(--font-serif);
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 .hud-flight-pill:hover,
+.hud-quality-pill:hover,
 .hud-pitch-pill:hover,
 .hud-map-pill:hover {
   background: #1f2b2e;
@@ -3583,8 +3581,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(16, 20, 26, 0.56);
-  backdrop-filter: blur(3px);
+  background: rgba(16, 20, 26, 0.66);
   z-index: 42;
 }
 .full-map-panel {

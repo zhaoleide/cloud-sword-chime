@@ -35,10 +35,6 @@ export const InkPostShader = {
     uniform float uVignette;
     varying vec2 vUv;
 
-    float rand(vec2 co) {
-      return fract(sin(dot(co.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    }
-
     void main() {
       vec2 uv = vUv;
 
@@ -81,11 +77,7 @@ export const InkPostShader = {
         effVig += uCinemaDim * 0.26;
       }
 
-      // Rice-paper micro fiber texture
-      float grain = (rand(uv * 480.0 + fract(uTime * 0.05)) - 0.5) * 0.022;
-      col += grain;
-
-      // Ancient scroll soft vignette
+      // Ancient scroll soft vignette (flickering random screen noise removed for rock-steady walking)
       float d = length((vUv - 0.5) * vec2(1.12, 1.0));
       float vig = smoothstep(0.36, 0.95, d);
       col *= (1.0 - vig * effVig);

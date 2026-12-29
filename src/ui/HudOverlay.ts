@@ -16,6 +16,7 @@ export interface HudOverlayHandlers {
   onExtract?: () => void;
   onOpenTownTab?: (tab: CavePanelTab) => void;
   onCycleCameraPitch?: () => void;
+  onCycleQualityPreset?: () => void;
   onInteract?: () => void;
   onClaimQuest?: () => void;
   onOpenQuestTarget?: () => void;
@@ -52,6 +53,7 @@ export class HudOverlay {
   private readonly questCard: HTMLDivElement;
   private readonly interactBtn: HTMLButtonElement;
   private readonly flightBtn: HTMLButtonElement;
+  private readonly qualityBtn: HTMLButtonElement;
   private readonly pitchBtn: HTMLButtonElement;
   private readonly mapBtn: HTMLButtonElement;
   private readonly timerEl: HTMLDivElement;
@@ -132,6 +134,7 @@ export class HudOverlay {
         <button class="hud-action-pill is-boss pointer-on" data-hud-summon-boss style="display:none" title="敲响讨伐钟直接迎战章节首领 (B)">敲钟讨伐 (B)</button>
         <button class="hud-action-pill is-extract pointer-on" data-hud-extract style="display:none" title="满载归山并保留全部收获 (G)">满载归山 (G)</button>
         <button class="hud-flight-pill pointer-on" data-hud-flight title="御剑疾行 · 2.3倍速乘风掠海 (C 切换 / Shift 长按)">御剑 (C)</button>
+        <button class="hud-quality-pill pointer-on" data-hud-quality title="切换画质档位（流畅 / 均衡 / 极致）">画质 · 均衡 · 60 FPS</button>
         <button class="hud-pitch-pill pointer-on" data-hud-pitch title="切换镜头俯角 (V) / 滚轮缩放">视角 · 国画近景 (V)</button>
         <button class="hud-map-pill pointer-on" data-hud-fullmap title="展开山河沧溟全图 (Tab)">山河图 (Tab)</button>
         <div class="hud-pill" data-kills>斩妖 0</div>
@@ -186,6 +189,7 @@ export class HudOverlay {
     this.questCard = this.root.querySelector("[data-quest-card]")!;
     this.interactBtn = this.root.querySelector("[data-interact-btn]")!;
     this.flightBtn = this.root.querySelector("[data-hud-flight]")!;
+    this.qualityBtn = this.root.querySelector("[data-hud-quality]")!;
     this.pitchBtn = this.root.querySelector("[data-hud-pitch]")!;
     this.mapBtn = this.root.querySelector("[data-hud-fullmap]")!;
     this.timerEl = this.root.querySelector("[data-timer]")!;
@@ -218,6 +222,7 @@ export class HudOverlay {
     this.summonBtn.addEventListener("click", () => this.handlers.onSummonBoss?.());
     this.extractBtn.addEventListener("click", () => this.handlers.onExtract?.());
     this.flightBtn.addEventListener("click", () => this.handlers.onToggleSwordFlight?.());
+    this.qualityBtn.addEventListener("click", () => this.handlers.onCycleQualityPreset?.());
     this.pitchBtn.addEventListener("click", () => this.handlers.onCycleCameraPitch?.());
     this.mapBtn.addEventListener("click", () => this.handlers.onToggleFullMap?.());
     this.interactBtn.addEventListener("click", () => this.handlers.onInteract?.());
@@ -413,6 +418,7 @@ export class HudOverlay {
     this.flightBtn.style.display = isTown || snap.mode === "playing" ? "inline-flex" : "none";
     this.flightBtn.classList.toggle("is-active", Boolean(snap.swordFlight));
     this.flightBtn.textContent = snap.swordFlight ? "御剑中 (C)" : "御剑 (C)";
+    this.qualityBtn.textContent = `画质 · ${snap.qualityLabel ?? "均衡"} · ${Math.max(1, Math.round(snap.fps || 60))} FPS`;
     this.pitchBtn.textContent = `视角 · ${snap.cameraPitchLabel ?? "国画近景"} (V)`;
     this.mapBtn.style.display = isTown || snap.mode === "playing" ? "inline-flex" : "none";
     this.muteBtn.textContent = snap.muted ? "静" : "音";

@@ -35,6 +35,7 @@ import type {
   FusionId,
   MeridianId,
   PaceMode,
+  QualityPreset,
   QuestObjective,
   QuestObjectiveType,
   RealmId,
@@ -110,6 +111,7 @@ export function createDefaultSave(): SaveData {
     completedQuests: [],
     cameraPitchMode: "scroll",
     cameraZoom: 1.0,
+    qualityPreset: "balanced",
   };
 }
 
@@ -380,6 +382,10 @@ export class SaveSystem {
         Number.isFinite(Number(parsed.cameraZoom))
           ? Math.max(0.72, Math.min(1.48, Number(parsed.cameraZoom)))
           : 1.0,
+      qualityPreset:
+        parsed.qualityPreset === "performance" || parsed.qualityPreset === "ultra"
+          ? parsed.qualityPreset
+          : "balanced",
     };
   }
 
@@ -961,6 +967,11 @@ export class SaveSystem {
 
   setCameraZoom(zoom: number): void {
     this.data.cameraZoom = Math.max(0.72, Math.min(1.48, Number(zoom.toFixed(2))));
+    this.save();
+  }
+
+  setQualityPreset(preset: QualityPreset): void {
+    this.data.qualityPreset = preset;
     this.save();
   }
 
