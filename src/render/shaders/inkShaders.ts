@@ -2576,9 +2576,11 @@ varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
 varying float vMatType;
+varying vec2 vUv;
 void main() {
   vTint = aColorTint;
   vMatType = aMatType;
+  vUv = uv;
   vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
@@ -2590,10 +2592,12 @@ export const ARCH_STONE_FRAG = /* glsl */ `
 uniform vec3 uPlayerPos;
 uniform vec3 uFogColor;
 uniform float uDarkMix;
+uniform sampler2D uFacadeTex;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
 varying float vMatType;
+varying vec2 vUv;
 ${NOISE_GLSL}
 
 void main() {
@@ -2602,14 +2606,34 @@ void main() {
   float ndl = max(0.0, dot(nrm, lightDir));
   vec3 baseCol = vTint;
 
-  if (vMatType > 1.5) {
-    // 2: Warm horizontal timber floorboards for coastal piers, wooden bridges & covered corridors
-    float plankSeam = smoothstep(0.44, 0.50, abs(fract(vWorldPos.x * 1.15) - 0.5)) * 0.24;
-    float boardCross = smoothstep(0.48, 0.50, abs(fract(vWorldPos.z * 0.22 + floor(vWorldPos.x * 1.15) * 0.37) - 0.5)) * 0.14;
-    float grain = (fbm(vec2(vWorldPos.x * 0.35, vWorldPos.z * 2.4)) - 0.5) * 0.14;
-    float toneVar = (hash21(vec2(floor(vWorldPos.x * 1.15), 1.3)) - 0.5) * 0.10;
-    float woodShade = mix(0.50, 0.98, ndl) + grain + toneVar - plankSeam - boardCross;
-    baseCol = vTint * woodShade;
+  if (vMatType > 2.5) {
+    // 3: Song-Yuan building facade wall (青砖勒脚 + 粉墙木构 + 彩绘额枋斗拱 + 檐下暗影带)
+    if (abs(nrm.y) < 0.7) {
+      vec3 fac = texture2D(uFacadeTex, vec2(vUv.x * 2.0, vUv.y)).rgb;
+      float microGrain = (fbm(vWorldPos.xz * 0.35 + vWorldPos.y * 0.25) - 0.5) * 0.06;
+      baseCol = vTint * fac * (mix(0.54, 1.04, ndl) + microGrain);
+    } else {
+      float topGrain = (fbm(vWorldPos.xz * 0.38) - 0.5) * 0.08;
+      baseCol = vTint * (mix(0.48, 0.92, ndl) + topGrain);
+    }
+  } else if (vMatType > 1.5) {
+    // 2: Warm horizontal timber floorboards (decks/bridges) & lacquered cylindrical columns (vertical sides)
+    if (abs(nrm.y) > 0.6) {
+      float plankSeam = smoothstep(0.44, 0.50, abs(fract(vWorldPos.x * 1.15) - 0.5)) * 0.24;
+      float boardCross = smoothstep(0.48, 0.50, abs(fract(vWorldPos.z * 0.22 + floor(vWorldPos.x * 1.15) * 0.37) - 0.5)) * 0.14;
+      float grain = (fbm(vec2(vWorldPos.x * 0.35, vWorldPos.z * 2.4)) - 0.5) * 0.14;
+      float toneVar = (hash21(vec2(floor(vWorldPos.x * 1.15), 1.3)) - 0.5) * 0.10;
+      float woodShade = mix(0.50, 0.98, ndl) + grain + toneVar - plankSeam - boardCross;
+      baseCol = vTint * woodShade;
+    } else {
+      float vGrain = (fbm(vec2(vUv.x * 10.0, vWorldPos.y * 0.85)) - 0.5) * 0.12;
+      float bottomAO = mix(0.76, 1.0, smoothstep(0.0, 0.14, vUv.y));
+      float topAO = mix(1.0, 0.72, smoothstep(0.86, 1.0, vUv.y));
+      float stoneBaseMix = (1.0 - smoothstep(0.08, 0.13, vUv.y));
+      vec3 lacquer = vTint * (mix(0.48, 1.02, ndl) + vGrain) * bottomAO * topAO;
+      vec3 drumStone = vec3(0.66, 0.65, 0.62) * mix(0.50, 0.96, ndl);
+      baseCol = mix(lacquer, drumStone, stoneBaseMix * 0.55);
+    }
   } else if (vMatType > 0.5) {
     // 1: Song-Yuan axe-cut ink rock (斧劈皴) for cliffs, crags & cave archways (no square tiles!)
     float strata = (fbm(vec2(vWorldPos.x * 0.22 + vWorldPos.z * 0.22, vWorldPos.y * 0.08)) - 0.5) * 0.24;
@@ -2619,13 +2643,14 @@ void main() {
     float rockShade = mix(0.38, 0.94, ndl) + strata - fissure;
     baseCol = mix(vTint * rockShade, mix(vTint, vec3(0.24, 0.36, 0.30), 0.48) * mix(0.55, 0.96, ndl), mossMask * 0.52);
   } else {
-    // 0: Carved Song-Yuan architecture stone & plastered walls
+    // 0: Carved Song-Yuan architecture stone plinths, stairs, fortress walls & balustrades
     float grain = (fbm(vWorldPos.xz * 0.42 + vWorldPos.y * 0.35) - 0.5) * 0.14;
     float edgeX = abs(fract(vWorldPos.x * 0.25) - 0.5);
     float edgeZ = abs(fract(vWorldPos.z * 0.25) - 0.5);
     float edgeY = abs(fract(vWorldPos.y * 0.5) - 0.5);
-    float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.24;
-    float baseShade = mix(0.44, 0.96, ndl) + grain - seam;
+    float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.22;
+    float contactAO = mix(0.84, 1.0, smoothstep(0.0, 0.22, vUv.y));
+    float baseShade = (mix(0.44, 0.96, ndl) + grain - seam) * contactAO;
     baseCol = vTint * baseShade;
   }
 
@@ -2644,15 +2669,20 @@ void main() {
 `;
 
 /**
- * v6.0 Gilt architectural accents, warm lanterns, eaves, forge embers & boss bell frame
+ * v7.1 Gilt architectural accents, Song-Yuan glowing lattice windows/doors (accentType 1) & hanging palace lanterns (accentType 2)
  */
 export const ARCH_ACCENT_VERT = /* glsl */ `
 attribute vec3 aColorTint;
+attribute float aAccentType;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
+varying float vAccentType;
+varying vec2 vUv;
 void main() {
   vTint = aColorTint;
+  vAccentType = aAccentType;
+  vUv = uv;
   vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
@@ -2663,13 +2693,38 @@ void main() {
 export const ARCH_ACCENT_FRAG = /* glsl */ `
 uniform float uTime;
 uniform vec3 uPlayerPos;
+uniform sampler2D uLatticeTex;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
+varying float vAccentType;
+varying vec2 vUv;
 void main() {
   float pulse = 0.88 + 0.12 * sin(uTime * 3.2 + vWorldPos.x * 0.4 + vWorldPos.z * 0.3);
   float ndl = max(0.0, dot(normalize(vNormal), normalize(vec3(0.4, 0.9, 0.5))));
-  vec3 col = vTint * (0.68 + 0.44 * ndl) * pulse;
+  vec3 col = vTint;
+
+  if (vAccentType > 1.5) {
+    // 2: Hanging Song-Yuan palace lantern (dark bronze caps + ribbed glowing vermilion-amber silk belly)
+    float isCap = step(vUv.y, 0.14) + step(0.86, vUv.y);
+    float rib = 0.78 + 0.22 * abs(sin(vUv.x * 12.56637));
+    float core = 1.0 - smoothstep(0.0, 0.52, length(vUv - vec2(0.5, 0.5)));
+    vec3 silk = mix(vec3(0.76, 0.20, 0.12), vTint * 1.18, clamp(core * 0.85 + 0.25, 0.0, 1.0)) * rib * pulse;
+    silk = mix(silk, vec3(1.18, 1.02, 0.68), core * 0.52 * pulse);
+    col = mix(silk, vec3(0.14, 0.10, 0.08), clamp(isCap, 0.0, 1.0));
+  } else if (vAccentType > 0.5) {
+    // 1: Song-Yuan carved wooden lattice window/door with warm translucent glowing paper panes
+    vec3 tex = texture2D(uLatticeTex, vUv).rgb;
+    float luma = dot(tex, vec3(0.299, 0.587, 0.114));
+    float woodMask = 1.0 - smoothstep(0.24, 0.42, luma);
+    vec3 paneGlow = tex * vTint * (1.02 + 0.14 * pulse);
+    vec3 darkWood = tex * vec3(0.88, 0.78, 0.68) * (0.62 + 0.42 * ndl);
+    col = mix(paneGlow, darkWood, woodMask);
+  } else {
+    // 0: Gilt ridge beam, finial, plaque border, beacon & brazier accents
+    col = vTint * (0.68 + 0.44 * ndl) * pulse;
+  }
+
   float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
   float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
                  * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
@@ -2769,7 +2824,7 @@ void main() {
   float w1 = fbm(p * 0.022 + vec2(uTime * 0.045, -uTime * 0.028));
   float w2 = fbm(p * 0.048 - vec2(uTime * 0.032, uTime * 0.055) + vec2(w1 * 1.1));
   float waveLines = sin(dist * 0.28 - uTime * 1.65 + w1 * 4.2) * 0.5 + 0.5;
-  float sparkle = smoothstep(0.76, 0.96, sin(p.x * 0.31 + uTime * 1.8) * cos(p.y * 0.29 - uTime * 1.3) * 0.5 + 0.5) * (0.4 + 0.6 * w2);
+  float sparkle = smoothstep(0.64, 0.90, fbm(vec2(p.x * 0.065 + uTime * 0.14, p.y * 0.19 - uTime * 0.09 + w1 * 2.2))) * (0.45 + 0.55 * w2);
 
   float shallowMask = 1.0 - smoothstep(-8.0, 62.0, outFromShore);
   vec3 seaCol = mix(uOceanDeep, uOceanShallow, clamp(shallowMask * 0.68 + w2 * 0.28 + waveLines * 0.14, 0.0, 1.0));
@@ -2789,16 +2844,19 @@ void main() {
 `;
 
 /**
- * v7.0 Batched pitched Song-Yuan tiled roofs & distant cliff peaks with foreground occlusion fade
+ * v7.1 Batched Song-Yuan glazed tiled roofs (uRoofTex + 瓦当, aRoofStyle=0) & axe-cut mountain rock spires (aRoofStyle=1)
  */
 export const ARCH_ROOF_VERT = /* glsl */ `
 attribute vec3 aColorTint;
+attribute float aRoofStyle;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
 varying vec2 vUv;
+varying float vRoofStyle;
 void main() {
   vTint = aColorTint;
+  vRoofStyle = aRoofStyle;
   vUv = uv;
   vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
@@ -2811,21 +2869,43 @@ export const ARCH_ROOF_FRAG = /* glsl */ `
 uniform vec3 uPlayerPos;
 uniform vec3 uFogColor;
 uniform float uDarkMix;
+uniform sampler2D uRoofTex;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
 varying vec2 vUv;
+varying float vRoofStyle;
 ${NOISE_GLSL}
 
 void main() {
   vec3 lightDir = normalize(vec3(0.42, 0.88, 0.38));
-  float ndl = max(0.0, dot(normalize(vNormal), lightDir));
-  float tileRib = 0.84 + 0.16 * sin((vWorldPos.x + vWorldPos.z) * 4.5 + vUv.x * 16.0);
-  float eavesRim = (1.0 - smoothstep(0.0, 0.14, vUv.y)) * 0.22;
-  float ridgeHi = smoothstep(0.80, 0.99, vUv.y) * 0.20;
-  float grain = (fbm(vWorldPos.xz * 0.32 + vWorldPos.y * 0.25) - 0.5) * 0.12;
-  vec3 rimTint = mix(vTint * 1.24, vec3(0.84, 0.72, 0.38), 0.35);
-  vec3 baseCol = vTint * (mix(0.44, 0.98, ndl) * tileRib + grain) + rimTint * eavesRim + vec3(0.16, 0.14, 0.10) * ridgeHi;
+  vec3 nrm = normalize(vNormal);
+  float ndl = max(0.0, dot(nrm, lightDir));
+  vec3 baseCol = vTint;
+
+  if (vRoofStyle > 0.5) {
+    // 1: Song-Yuan axe-cut ink rock spire (zero glazed roof tiles on cliffs/crags/caves!)
+    float strata = (fbm(vec2(vWorldPos.x * 0.24 + vWorldPos.z * 0.24, vWorldPos.y * 0.12)) - 0.5) * 0.26;
+    float crackField = abs(fbm(vec2(vWorldPos.x * 0.52 - vWorldPos.z * 0.42, vWorldPos.y * 0.16)) - 0.5);
+    float fissure = (1.0 - smoothstep(0.0, 0.075, crackField)) * 0.28;
+    float moss = smoothstep(0.50, 0.90, nrm.y) * smoothstep(0.32, 0.72, fbm(vWorldPos.xz * 0.18));
+    float shade = mix(0.38, 0.96, ndl) + strata - fissure;
+    baseCol = mix(vTint * shade, mix(vTint, vec3(0.24, 0.36, 0.30), 0.50) * mix(0.52, 0.96, ndl), moss * 0.55);
+  } else {
+    // 0: Glazed Song-Yuan barrel tile courses & circular lotus 瓦当 along bottom eaves
+    vec3 tileSample = texture2D(uRoofTex, vec2(vUv.x * 3.0, vUv.y)).rgb;
+    float tileLum = dot(tileSample, vec3(0.299, 0.587, 0.114));
+    float eavesTrim = (1.0 - smoothstep(0.0, 0.12, vUv.y));
+    float ridgeInk = smoothstep(0.86, 0.99, vUv.y);
+    float grain = (fbm(vWorldPos.xz * 0.30 + vWorldPos.y * 0.22) - 0.5) * 0.08;
+    vec3 glazed = vTint * mix(tileLum, 1.0, 0.18) * (mix(0.46, 1.06, ndl) + grain);
+    // Warm gilt-ivory 瓦当 drip-tile highlights along eaves
+    vec3 wadangTint = mix(vTint * 1.15, tileSample * vec3(1.06, 0.98, 0.80), 0.72);
+    baseCol = mix(glazed, wadangTint, eavesTrim * 0.62);
+    // Crisp dark ink hip ridge trim crowning the roof
+    baseCol = mix(baseCol, vec3(0.14, 0.13, 0.12), ridgeInk * 0.52);
+  }
+
   vec3 fogged = mix(baseCol, uFogColor, smoothstep(140.0, 520.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.56);
 
   float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
@@ -2836,6 +2916,40 @@ void main() {
   float alpha = mix(1.0, 0.24, occFade);
   float maxBright = mix(0.88, 0.76, uDarkMix);
   gl_FragColor = vec4(min(fogged, vec3(maxBright)), alpha);
+}
+`;
+
+/**
+ * v7.1 Batched ground contact AO + directional ink-wash cast shadow under buildings, towers, walls & bridges
+ */
+export const ARCH_SHADOW_VERT = /* glsl */ `
+attribute float aShadowStrength;
+varying vec2 vUv;
+varying float vStrength;
+void main() {
+  vUv = uv;
+  vStrength = aShadowStrength;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const ARCH_SHADOW_FRAG = /* glsl */ `
+uniform float uDarkMix;
+varying vec2 vUv;
+varying float vStrength;
+void main() {
+  vec2 p = vUv - 0.5;
+  // Tight architectural footprint contact AO + soft directional shadow shifted opposite key light
+  float boxD = max(abs(p.x), abs(p.y));
+  float contact = 1.0 - smoothstep(0.28, 0.48, boxD);
+  vec2 sp = p + vec2(0.11, 0.13);
+  float castD = max(abs(sp.x), abs(sp.y));
+  float castShadow = 1.0 - smoothstep(0.24, 0.49, castD);
+  float maxAlpha = mix(0.46, 0.52, uDarkMix);
+  float alpha = clamp((contact * 0.42 + castShadow * 0.26) * vStrength, 0.0, maxAlpha);
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(0.04, 0.05, 0.07, alpha);
 }
 `;
 

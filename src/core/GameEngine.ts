@@ -1248,7 +1248,9 @@ export class GameEngine {
   private buildTownWorldLabels(nearbyId: string | null): WorldLabelItem[] {
     const hasQuest = Boolean(getQuestById(this.save.snapshot.activeQuestId ?? null));
     const questReady = this.save.isActiveQuestReady();
-    const labels: WorldLabelItem[] = TOWN_NPCS.map((n) => {
+    const labels: WorldLabelItem[] = [];
+    for (const n of TOWN_NPCS) {
+      if (Math.hypot(this.player.x - n.x, this.player.z - n.z) > 88) continue;
       const baseY = this.worldMap.getTerrainHeight(n.x, n.z);
       const badge: "!" | "?" | "F" | undefined =
         n.id === "elder_xuanji" && hasQuest
@@ -1258,7 +1260,7 @@ export class GameEngine {
           : nearbyId === n.id
             ? "F"
             : undefined;
-      return {
+      labels.push({
         x: n.x,
         y: baseY + 3.85,
         z: n.z,
@@ -1267,20 +1269,22 @@ export class GameEngine {
         color: n.color,
         badge,
         prominent: nearbyId === n.id || (n.id === "elder_xuanji" && questReady),
-      };
-    });
+      });
+    }
     if (this.worldMap.portalPos) {
       const p = this.worldMap.portalPos;
-      labels.push({
-        x: p.x,
-        y: this.worldMap.getTerrainHeight(p.x, p.z) + 4.4,
-        z: p.z,
-        text: "山门传送阵",
-        subText: "主线征途 / 试炼秘境",
-        color: "#43BCB6",
-        badge: nearbyId === "town_portal" ? "F" : undefined,
-        prominent: nearbyId === "town_portal",
-      });
+      if (Math.hypot(this.player.x - p.x, this.player.z - p.z) <= 88) {
+        labels.push({
+          x: p.x,
+          y: this.worldMap.getTerrainHeight(p.x, p.z) + 4.4,
+          z: p.z,
+          text: "山门传送阵",
+          subText: "主线征途 / 试炼秘境",
+          color: "#43BCB6",
+          badge: nearbyId === "town_portal" ? "F" : undefined,
+          prominent: nearbyId === "town_portal",
+        });
+      }
     }
     for (const cave of this.worldMap.caves) {
       if (Math.hypot(this.player.x - cave.x, this.player.z - cave.z) > 62) continue;
