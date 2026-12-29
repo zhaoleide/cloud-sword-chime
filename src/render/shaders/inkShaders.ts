@@ -61,6 +61,8 @@ uniform vec3 uSecondaryColor;
 uniform vec3 uAccentColor;
 uniform vec3 uFogColor;
 uniform sampler2D uInkMap;
+uniform vec4 uLightPos[12];
+uniform vec3 uLightCol[12];
 varying vec3 vWorldPos;
 varying vec2 vUv;
 ${NOISE_GLSL}
@@ -371,6 +373,61 @@ void main() {
   vec4 splat = texture2D(uInkMap, clamp(inkUv, 0.0, 1.0));
   col = mix(col, splat.rgb, splat.a * 0.58);
 
+  // Near-camera carved flagstone joints, weathered grain & subtle relief (reduced on water/starfield styles)
+  float stoneWeight = 0.0;
+  if (uGroundStyle < 0.5) stoneWeight = 0.72;
+  else if (uGroundStyle > 1.5 && uGroundStyle < 2.5) stoneWeight = 0.58;
+  else if (uGroundStyle > 2.5 && uGroundStyle < 3.5) stoneWeight = 0.34;
+  else if (uGroundStyle > 4.5 && uGroundStyle < 5.5) stoneWeight = 0.32;
+  else if (uGroundStyle > 7.5 && uGroundStyle < 8.5) stoneWeight = 0.48;
+  else if (uGroundStyle > 9.5 && uGroundStyle < 10.5) stoneWeight = 0.42;
+  if (stoneWeight > 0.01) {
+    float row = floor(p.y / 3.6);
+    vec2 sp = vec2(p.x + mod(row, 2.0) * 2.4, p.y);
+    vec2 cellId = floor(vec2(sp.x / 4.8, sp.y / 3.6));
+    vec2 tileUv = fract(vec2(sp.x / 4.8, sp.y / 3.6));
+    float seamD = min(min(tileUv.x, 1.0 - tileUv.x) * 4.8, min(tileUv.y, 1.0 - tileUv.y) * 3.6);
+    float chisel = (vnoise(p * 1.9 + 5.7) - 0.5) * 0.07;
+    float groove = (1.0 - smoothstep(0.02, 0.14, seamD + chisel)) * stoneWeight;
+    float bevel = (1.0 - smoothstep(0.10, 0.28, seamD)) * (1.0 - groove) * stoneWeight;
+    float tileVar = (hash21(cellId + 3.1) - 0.5) * 0.055 * stoneWeight;
+    float microSpec = (vnoise(p * 5.2) - 0.5) * 0.032 * stoneWeight;
+    float mossBit = smoothstep(0.68, 0.90, fbm(p * 0.35 + 14.2)) * groove * 0.55;
+    float baseLum = dot(col, vec3(0.299, 0.587, 0.114));
+    col *= (1.0 + tileVar + microSpec - bevel * 0.07);
+    col = mix(col, col * (baseLum > 0.25 ? 0.72 : 0.56), groove * 0.55);
+    col = mix(col, vec3(0.20, 0.28, 0.21), mossBit * (uGroundStyle < 0.5 ? 0.55 : 0.18));
+  }
+
+  // 12-light GPU dynamic skill point illumination across terrain
+  vec3 dynLight = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float rad = uLightPos[i].w;
+    if (rad > 0.01) {
+      vec3 toL = uLightPos[i].xyz - vWorldPos;
+      float d2 = dot(toL, toL);
+      float invR = 1.0 / rad;
+      float att = clamp(1.0 - d2 * invR * invR, 0.0, 1.0);
+      att = att * att * (1.0 / (1.0 + d2 * 0.065));
+      dynLight += uLightCol[i] * att;
+    }
+  }
+  float gLum = dot(col, vec3(0.299, 0.587, 0.114));
+  float lightLuma = dot(dynLight, vec3(0.299, 0.587, 0.114));
+  if (lightLuma > 0.002) {
+    // Dark arenas receive vivid chromatic localized glow without washing out deep navy/basalt shadows
+    float darkFactor = clamp(1.0 - smoothstep(0.14, 0.52, gLum), 0.0, 1.0);
+    vec3 lTint = dynLight / max(0.22, lightLuma);
+    float compressed = lightLuma / (1.0 + lightLuma * 1.35);
+    vec3 darkBounce = lTint * min(0.32, compressed * 0.52);
+    vec3 paperBounce = (col * mix(vec3(1.0), lTint, 0.55) - col) * min(0.62, lightLuma * 0.45) + lTint * min(0.06, compressed * 0.09);
+    col = clamp(col + mix(paperBounce, darkBounce, darkFactor), vec3(0.0), vec3(0.92));
+  }
+
+  // Subtle radial combat focus vignette to anchor action around the player terrace
+  float edgeFocus = smoothstep(56.0, uArenaRadius, dist) * 0.14;
+  col *= (1.0 - edgeFocus);
+
   // Shaped outer terrace rim matching TS getArenaRadiusAtAngle() 1:1
   float baseRim = rimLimit(ang, uRimStyle, uArenaRadius);
   float rimNoise = (fbm(p * 0.075 + vec2(3.1, 7.4)) - 0.5) * (uRimStyle > 1.5 ? 2.2 : 5.8);
@@ -379,8 +436,8 @@ void main() {
 
   // Atmospheric edge mist fading seamlessly into each world's sky/cloud sea
   col = mix(col, uFogColor, smoothstep(baseRim - 16.0, baseRim + 2.5, dist) * 0.52);
-  // Keep matte surfaces <= 0.81 to avoid bloom wash, letting glowing magma/star veins shine selectively
-  col = min(col, vec3(mix(0.81, 0.96, allowGlow)));
+  // Keep matte surfaces strictly below 1.00 Bloom threshold so only HDR skill cores glow
+  col = min(col, vec3(mix(0.84, 0.94, max(allowGlow, min(1.0, lightLuma * 0.4)))));
 
   gl_FragColor = vec4(col, alpha);
 }
@@ -462,22 +519,31 @@ uniform float uTime;
 uniform float uMoveAmt;
 uniform float uBossRecoilX;
 uniform float uFormTier;
+uniform float uActionBlend;
 varying vec2 vUv;
+varying vec3 vWorldPos;
 void main() {
   vUv = uv;
   vec3 pos = position;
   // Subtle billowing robe sway stronger near upper/outer edges while feet stay anchored at y=0
   float swayMask = smoothstep(0.08, 0.9, vUv.y);
-  pos.x += sin(uTime * 2.6 + vUv.y * 4.5) * (0.045 + uMoveAmt * 0.08 + uFormTier * 0.008) * swayMask;
+  float runLean = uMoveAmt * (1.0 - uActionBlend * 0.5) * 0.14 * swayMask;
+  float waveFreq = 2.6 + uMoveAmt * 3.8 + uActionBlend * 1.4;
+  pos.x += sin(uTime * waveFreq + vUv.y * 4.5) * (0.045 + uMoveAmt * 0.095 + uFormTier * 0.008) * swayMask + runLean;
   pos.x += uBossRecoilX * swayMask * 0.14;
+  pos.y += abs(sin(uTime * 6.4)) * 0.04 * uMoveAmt * (1.0 - uActionBlend * 0.6);
   pos.z += cos(uTime * 2.1 + vUv.x * 3.0) * 0.03 * swayMask;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  vec4 wp = modelMatrix * vec4(pos, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
 export const IMMORTAL_FRAG = /* glsl */ `
 uniform sampler2D uMap;
 uniform sampler2D uMapPrev;
+uniform sampler2D uActionMap;
+uniform float uActionBlend;
 uniform float uTierBlend;
 uniform float uTime;
 uniform float uHitFlash;
@@ -490,23 +556,49 @@ uniform float uFormTier;
 uniform vec3 uSchoolColor;
 uniform float uLevelBurst;
 uniform float uSwordIntent;
+uniform vec4 uLightPos[12];
+uniform vec3 uLightCol[12];
 varying vec2 vUv;
+varying vec3 vWorldPos;
 ${NOISE_GLSL}
 
-vec4 sampleImmortal(vec2 uv) {
-  if (uTierBlend <= 0.001) return texture2D(uMapPrev, uv);
-  if (uTierBlend >= 0.999) return texture2D(uMap, uv);
-  vec4 a = texture2D(uMapPrev, uv);
-  vec4 b = texture2D(uMap, uv);
-  float outA = mix(a.a, b.a, uTierBlend);
+vec4 blendPremul(vec4 a, vec4 b, float t) {
+  float outA = mix(a.a, b.a, t);
   if (outA < 0.001) return vec4(0.0);
-  vec3 pm = mix(a.rgb * a.a, b.rgb * b.a, uTierBlend);
+  vec3 pm = mix(a.rgb * a.a, b.rgb * b.a, t);
   return vec4(pm / max(0.001, outA), outA);
 }
 
+vec4 sampleImmortal(vec2 uv) {
+  vec4 tierTex;
+  if (uTierBlend <= 0.001) tierTex = texture2D(uMapPrev, uv);
+  else if (uTierBlend >= 0.999) tierTex = texture2D(uMap, uv);
+  else tierTex = blendPremul(texture2D(uMapPrev, uv), texture2D(uMap, uv), uTierBlend);
+  if (uActionBlend <= 0.001) return tierTex;
+  vec4 actTex = texture2D(uActionMap, uv);
+  if (uActionBlend >= 0.999) return actTex;
+  return blendPremul(tierTex, actTex, uActionBlend);
+}
+
+vec3 evalDynamicRim(vec3 worldPos, float alphaRim) {
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float rad = uLightPos[i].w;
+    if (rad > 0.01) {
+      vec3 toL = uLightPos[i].xyz - worldPos;
+      float d2 = dot(toL, toL);
+      float invR = 1.0 / rad;
+      float att = clamp(1.0 - d2 * invR * invR, 0.0, 1.0);
+      att = att * att * (1.0 / (1.0 + d2 * 0.08));
+      acc += uLightCol[i] * att;
+    }
+  }
+  return min(acc, vec3(1.1)) * (0.14 + 0.42 * alphaRim);
+}
+
 void main() {
-  // Fast path: keep all 14 Bosses and un-evolved Tier-0 idle sprite 100% identical
-  if (uFormTier < 0.01 && uLevelBurst < 0.01 && uTierBlend < 0.001) {
+  // Fast path: keep all 14 Bosses and un-evolved Tier-0 idle sprite crisp while adding dynamic light bounce
+  if (uFormTier < 0.01 && uLevelBurst < 0.01 && uTierBlend < 0.001 && uActionBlend < 0.001) {
     vec4 tex = texture2D(uMap, vUv);
     if (tex.a < 0.02) discard;
     vec3 col = mix(tex.rgb, tex.rgb * uEnvTint, uEnvMix);
@@ -517,8 +609,9 @@ void main() {
     }
     float edge = (1.0 - smoothstep(0.08, 0.55, tex.a)) * uMeditate;
     col = mix(col, uAuraColor * 1.02, edge * 0.45);
+    col += evalDynamicRim(vWorldPos, 1.0 - smoothstep(0.18, 0.86, tex.a)) * 0.42;
     col = mix(col, col * vec3(1.26, 0.86, 0.78) + vec3(0.10, 0.03, 0.02), uHitFlash * 0.6);
-    gl_FragColor = vec4(min(col, vec3(1.06)), tex.a);
+    gl_FragColor = vec4(min(col, vec3(1.08)), tex.a);
     return;
   }
 
@@ -550,7 +643,7 @@ void main() {
   float t4 = clamp(uFormTier - 3.0, 0.0, 1.0);
 
   if (tex.a < 0.04) {
-    float auraStrength = clamp(uFormTier * 0.22 + uLevelBurst * 0.85 + uMeditate * 0.22 + uSwordIntent * 0.16, 0.0, 1.0);
+    float auraStrength = clamp(uFormTier * 0.22 + uLevelBurst * 0.85 + uMeditate * 0.22 + uSwordIntent * 0.16 + uActionBlend * 0.18, 0.0, 1.0);
     float upMask = smoothstep(0.04, 0.20, vUv.y);
     float flameEdge = smoothstep(0.16, 0.82, flame * 0.88 + nearA * 0.56);
     float rimCore = smoothstep(0.12, 0.72, nearA) * (0.68 + 0.32 * flameEdge);
@@ -573,14 +666,14 @@ void main() {
   float sLum = max(0.30, dot(sDir, vec3(0.299, 0.587, 0.114)));
   vec3 schoolDyed = clamp(sDir * (lum / sLum) * 1.12, vec3(0.0), vec3(1.18));
   schoolDyed = mix(schoolDyed, vec3(1.12, 0.96, 0.58), smoothstep(0.62, 0.92, lum) * 0.25);
-  float dyeWeight = jadeMask * smoothstep(0.20, 0.85, uFormTier) * 0.96;
+  float dyeWeight = jadeMask * max(smoothstep(0.20, 0.85, uFormTier), uActionBlend * 0.88) * 0.96;
   vec3 baseRgb = mix(rawRgb, schoolDyed, dyeWeight);
 
   vec3 col = mix(baseRgb, baseRgb * uEnvTint, uEnvMix);
 
   // Subtle sword & jade-panel elemental pulse (gentle so sumi-ink detail always shines)
   float pulseWave = 0.62 + 0.38 * sin(uTime * 3.8 + vUv.y * 10.0);
-  col += vividSchool * jadeMask * (0.10 + 0.10 * t2 + 0.12 * t4 + 0.28 * uLevelBurst) * pulseWave;
+  col += vividSchool * jadeMask * (0.10 + 0.10 * t2 + 0.12 * t4 + 0.28 * uLevelBurst + 0.12 * uActionBlend) * pulseWave;
 
   // Tier 3+: Sweeping celestial sheen across evolved garments
   if (t3 > 0.01) {
@@ -600,10 +693,11 @@ void main() {
     col += vec3(1.20, 1.08, 0.68) * speck * t4 * 0.72;
   }
 
-  // Crisp elemental inner rim + crossfade metamorphosis flash + burst surge
+  // Crisp elemental inner rim + dynamic skill bounce lighting
   float innerRim = (1.0 - smoothstep(0.08, 0.56, tex.a));
   float rimFactor = clamp(uMeditate * 0.40 + uFormTier * 0.12 + uLevelBurst * 0.58, 0.0, 0.90);
   col = mix(col, spiritCol, innerRim * rimFactor);
+  col += evalDynamicRim(vWorldPos, innerRim) * 0.38;
 
   float morphFlash = sin(uTierBlend * 3.14159265) * 0.52;
   if (morphFlash > 0.01) {
@@ -622,10 +716,9 @@ void main() {
 
 /**
  * Instanced bottom-anchored Camera-Aligned Billboard for monsters with:
- * - soft wind/breathing motion
- * - cyan-white hit flash
- * - crack darkening as hpRatio drops
- * - Perlin/FBM scorched-ink dissolve on death
+ * - archetype-specific procedural gaits (wing flap, gallop/pounce, scythe whip, heavy stomp, hop)
+ * - 2.5D directional dynamic light rim bounce from 12 skill lights
+ * - crisp UV slash-split bisection deaths & Perlin ink dissolve
  */
 export const MONSTER_VERT = /* glsl */ `
 attribute vec3 aOffset;
@@ -633,25 +726,33 @@ attribute vec4 aState; // x: hpRatio, y: hitFlash, z: dissolve, w: scale
 attribute vec4 aExtra; // x: seed, y: facing (-1/+1), z: thunderMarks, w: burnFlag
 attribute vec3 aDeathColor;
 attribute float aHitTilt;
+attribute vec2 aAnim; // x: 0=gait, 1=telegraph crouch, 2=lunge stretch; y: bisect angle (-10 = none)
 
 uniform vec3 uCameraRight;
 uniform vec3 uCameraUp;
 uniform float uTime;
+uniform float uArchetype;
 
 varying vec2 vUv;
+varying vec2 vScreenUv;
 varying vec4 vState;
 varying vec4 vExtra;
 varying vec3 vDeathColor;
+varying vec2 vAnim;
+varying vec3 vWorldPos;
 
 void main() {
+  vScreenUv = uv;
   vUv = vec2(aExtra.y < 0.0 ? 1.0 - uv.x : uv.x, uv.y);
   vState = aState;
   vExtra = aExtra;
   vDeathColor = aDeathColor;
+  vAnim = aAnim;
 
   float scale = aState.w;
   float hf = clamp(aState.y, 0.0, 1.0);
   float seed = aExtra.x;
+  float facing = aExtra.y;
   float impactWave = sin(hf * 3.14159265);
   float squashX = 1.0 + impactWave * 0.19;
   float squashY = 1.0 - impactWave * 0.13;
@@ -659,14 +760,78 @@ void main() {
   float recoil = aHitTilt * hf * upperMask * 0.36 * scale;
   float shudder = sin(uTime * 74.0 + seed * 17.0) * smoothstep(0.35, 1.0, hf) * 0.045 * scale;
 
-  float idleDamp = 1.0 - hf * 0.85;
-  float bob = sin(uTime * 3.8 + seed * 12.0) * 0.04 * scale * idleDamp;
-  float sway = sin(uTime * 2.9 + seed * 9.0 + uv.y * 2.5) * 0.055 * smoothstep(0.1, 0.9, uv.y) * scale * idleDamp;
+  float alive = 1.0 - smoothstep(0.0, 0.25, aState.z);
+  float idleDamp = (1.0 - hf * 0.85) * alive;
+  float lx = position.x * scale * squashX;
+  float ly = position.y * scale * squashY;
 
-  // Quad geometry spans x: [-0.5, 0.5], y: [0, 1] so feet are strictly grounded at y=0
+  float ph = uTime * 6.0 + seed * 11.7;
+  float bob = 0.0;
+  float sway = 0.0;
+
+  if (uArchetype < 0.5) {
+    // 0: crow — high-frequency wing-beat vertical fold on outer edges
+    float wingMask = smoothstep(0.14, 0.50, abs(position.x));
+    float flap = sin(uTime * 13.5 + seed * 9.0);
+    ly += flap * 0.16 * wingMask * scale * idleDamp;
+    bob = cos(uTime * 6.8 + seed * 9.0) * 0.07 * scale * idleDamp;
+  } else if (uArchetype < 1.5) {
+    // 1: wolf / lunge_wolf — bounding gallop stride + crouch telegraph / lunge stretch
+    float stride = sin(ph * 1.45);
+    bob = abs(stride) * 0.11 * scale * idleDamp;
+    sway = cos(ph * 1.45) * 0.065 * upperMask * facing * scale * idleDamp;
+    lx *= 1.0 + stride * 0.065 * idleDamp;
+    if (aAnim.x > 0.5 && aAnim.x < 1.5) {
+      ly *= 0.78;
+      lx *= 1.18;
+      sway -= facing * 0.12 * upperMask * scale;
+      shudder += sin(uTime * 55.0 + seed * 13.0) * 0.032 * scale;
+    } else if (aAnim.x >= 1.5) {
+      lx *= 1.24;
+      ly *= 0.88;
+      sway += facing * 0.22 * upperMask * scale;
+    }
+  } else if (uArchetype < 2.5 || uArchetype > 7.5) {
+    // 2: golem, 8: bronze, 9: warden — heavy alternating stomp compression & shoulder rock
+    float stomp = sin(ph * 0.62);
+    float impact = max(0.0, -abs(stomp) + 0.28);
+    bob = abs(stomp) * 0.07 * scale * idleDamp;
+    sway = stomp * 0.065 * upperMask * scale * idleDamp;
+    ly *= 1.0 - impact * 0.09 * idleDamp;
+    lx *= 1.0 + impact * 0.06 * idleDamp;
+  } else if (uArchetype > 4.5 && uArchetype < 6.5) {
+    // 5: sword_wraith, 6: bamboo_mantis — swift scythe/sword slash whip
+    float whip = sin(ph * 1.32);
+    sway = (whip * 0.14 + max(0.0, whip) * 0.09) * upperMask * facing * scale * idleDamp;
+    bob = abs(sin(ph * 0.66)) * 0.08 * scale * idleDamp;
+    if (aAnim.x > 0.5 && aAnim.x < 1.5) {
+      ly *= 0.84;
+      sway -= facing * 0.16 * upperMask * scale;
+    } else if (aAnim.x >= 1.5) {
+      sway += facing * 0.28 * upperMask * scale;
+      lx *= 1.16;
+    }
+  } else if (uArchetype > 3.5 && uArchetype < 4.5) {
+    // 4: ember_imp — jittery energetic hop
+    bob = abs(sin(ph * 1.6)) * 0.12 * scale * idleDamp;
+    sway = sin(ph * 2.2) * 0.07 * upperMask * scale * idleDamp;
+  } else if (uArchetype > 6.5 && uArchetype < 7.5) {
+    // 7: frost_toad — belly swell & spring hop
+    float hop = sin(ph * 1.15);
+    float crouch = max(0.0, -hop);
+    ly *= 1.0 - crouch * 0.14 * idleDamp;
+    lx *= 1.0 + crouch * 0.12 * idleDamp;
+    bob = max(0.0, hop) * 0.14 * scale * idleDamp;
+  } else {
+    // 3: fox (ink_archer) — floating graceful undulation
+    bob = sin(ph * 0.8) * 0.06 * scale * idleDamp;
+    sway = sin(ph * 0.9 + uv.y * 2.8) * 0.06 * upperMask * scale * idleDamp;
+  }
+
   vec3 worldPos = aOffset
-    + uCameraRight * ((position.x * scale * squashX) + sway + recoil + shudder)
-    + uCameraUp * ((position.y * scale * squashY) + bob);
+    + uCameraRight * (lx + sway + recoil + shudder)
+    + uCameraUp * (ly + bob);
+  vWorldPos = worldPos;
 
   gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 }
@@ -678,20 +843,47 @@ uniform float uTime;
 uniform vec3 uEnvTint;
 uniform float uEnvMix;
 uniform float uDarkMode;
+uniform vec3 uCameraRight;
+uniform vec4 uLightPos[12];
+uniform vec3 uLightCol[12];
 varying vec2 vUv;
+varying vec2 vScreenUv;
 varying vec4 vState;
 varying vec4 vExtra;
 varying vec3 vDeathColor;
+varying vec2 vAnim;
+varying vec3 vWorldPos;
 ${NOISE_GLSL}
 
 void main() {
-  vec4 tex = texture2D(uMap, vUv);
+  float dissolve = vState.z;
+  float seed = vExtra.x;
+  vec2 sampleUv = vUv;
+  float slashCutGlow = 0.0;
+
+  // One-stroke bisection UV slash-split death (一刀两断)
+  if (dissolve > 0.001 && vAnim.y > -9.0) {
+    float ang = vAnim.y;
+    vec2 cutN = vec2(-sin(ang), cos(ang));
+    vec2 cutT = vec2(cos(ang), sin(ang));
+    vec2 cp = vScreenUv - 0.5;
+    float sideDist = dot(cp, cutN);
+    float sideSign = sideDist >= 0.0 ? 1.0 : -1.0;
+    float slideAmt = smoothstep(0.0, 0.52, dissolve) * 0.24;
+    float gapAmt = smoothstep(0.0, 0.36, dissolve) * 0.065;
+    if (abs(sideDist) < gapAmt * 0.45) discard;
+    vec2 shiftedScreen = vScreenUv - cutT * (sideSign * slideAmt) - cutN * (sideSign * gapAmt * 0.55);
+    if (shiftedScreen.x < 0.0 || shiftedScreen.x > 1.0 || shiftedScreen.y < 0.0 || shiftedScreen.y > 1.0) discard;
+    sampleUv = vec2(vExtra.y < 0.0 ? 1.0 - shiftedScreen.x : shiftedScreen.x, shiftedScreen.y);
+    float edgeDist = abs(dot(shiftedScreen - 0.5, cutN));
+    slashCutGlow = (1.0 - smoothstep(0.0, 0.065, edgeDist)) * (1.0 - smoothstep(0.45, 0.95, dissolve));
+  }
+
+  vec4 tex = texture2D(uMap, sampleUv);
   if (tex.a < 0.03) discard;
 
   float hpRatio = clamp(vState.x, 0.0, 1.0);
   float hitFlash = vState.y;
-  float dissolve = vState.z;
-  float seed = vExtra.x;
   float marks = vExtra.z;
   float burn = vExtra.w;
 
@@ -703,9 +895,9 @@ void main() {
     col = mix(col, cooled, 0.78 * uDarkMode);
   }
 
-  // Subtle ink cracks deepening when injured (zero damage numbers replacement!)
+  // Subtle ink cracks deepening when injured
   if (hpRatio < 0.65) {
-    float crackN = abs(vnoise(vUv * 12.0 + seed * 7.0) - 0.5);
+    float crackN = abs(vnoise(sampleUv * 12.0 + seed * 7.0) - 0.5);
     float crack = (1.0 - smoothstep(0.0, 0.06, crackN)) * (1.0 - hpRatio / 0.65);
     col = mix(col, vec3(0.02, 0.02, 0.03), crack * 0.75);
     col += vec3(0.22, 0.10, 0.07) * crack * 0.3;
@@ -722,7 +914,24 @@ void main() {
   float inkPreserve = smoothstep(0.05, 0.42, rawLum);
   float alphaRim = 1.0 - smoothstep(0.22, 0.92, tex.a);
 
-  // Burning cinnabar ember rim (clear crimson-amber danger cue for ember_imp & burning foes!)
+  // 2.5D Directional Skill Rim Lighting (left/right facing weight via uCameraRight)
+  float sideCoord = (vScreenUv.x - 0.5) * 2.0;
+  vec3 rimAccum = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float rad = uLightPos[i].w;
+    if (rad > 0.01) {
+      vec3 toL = uLightPos[i].xyz - vWorldPos;
+      float d2 = dot(toL, toL);
+      float invR = 1.0 / rad;
+      float att = clamp(1.0 - d2 * invR * invR, 0.0, 1.0);
+      att = att * att * (1.0 / (1.0 + d2 * 0.08));
+      float sideBias = clamp(dot(normalize(toL + vec3(0.0001)), uCameraRight) * sideCoord * 0.75 + 0.55, 0.22, 1.0);
+      rimAccum += uLightCol[i] * att * sideBias;
+    }
+  }
+  col += min(rimAccum, vec3(1.15)) * (0.14 + 0.62 * alphaRim + 0.16 * inkPreserve) * 0.52;
+
+  // Burning cinnabar ember rim
   if (burn > 0.01) {
     float bAmt = 0.62 * clamp(burn, 0.0, 1.0);
     col = mix(
@@ -749,17 +958,20 @@ void main() {
 
   float alpha = tex.a;
   if (dissolve > 0.001) {
-    float n = fbm(vUv * 7.0 + vec2(seed * 4.3, seed * 2.1));
+    float n = fbm(sampleUv * 7.0 + vec2(seed * 4.3, seed * 2.1));
     float threshold = dissolve * 1.15;
     if (n < threshold - 0.14) discard;
-    // Narrow scorched-ink / school-pigment dissolve rim
     float rim = 1.0 - smoothstep(threshold - 0.11, threshold + 0.02, n);
-    col = mix(col, vDeathColor * 0.75, rim * 0.72);
+    col = mix(col, vDeathColor * 0.78, rim * 0.72);
+    if (slashCutGlow > 0.01) {
+      vec3 cutCol = mix(vDeathColor * 1.12, vec3(1.18, 1.12, 0.86), slashCutGlow);
+      col = mix(col, cutCol, clamp(slashCutGlow * 1.15, 0.0, 1.0));
+    }
     alpha *= smoothstep(threshold - 0.14, threshold + 0.04, n) * (1.0 - dissolve * 0.52);
   }
 
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.02)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.18)), alpha);
 }
 `;
 
@@ -769,7 +981,9 @@ attribute float aScale;
 varying vec2 vUv;
 void main() {
   vUv = uv;
-  vec3 worldPos = vec3(aOffset.x + position.x * aScale, 0.03, aOffset.z + position.y * aScale * 0.72);
+  // Directional cast shadow elongated along (-0.28, -0.36) opposite key light
+  vec2 local = vec2(position.x * 1.05, position.y * 0.88) + vec2(-0.22, -0.26);
+  vec3 worldPos = vec3(aOffset.x + local.x * aScale, 0.03, aOffset.z + local.y * aScale * 0.88);
   gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 }
 `;
@@ -778,10 +992,12 @@ export const SHADOW_FRAG = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
-  float r = length(p);
-  float alpha = (1.0 - smoothstep(0.18, 0.96, r)) * 0.54;
+  // Tight contact AO directly under feet + softer directional ink-wash drop shadow
+  float contact = 1.0 - smoothstep(0.08, 0.56, length((p - vec2(0.24, 0.28)) * vec2(1.05, 1.38)));
+  float tail = 1.0 - smoothstep(0.14, 0.98, length(p * vec2(0.95, 1.12)));
+  float alpha = clamp(contact * 0.54 + tail * 0.28, 0.0, 0.64);
   if (alpha < 0.01) discard;
-  gl_FragColor = vec4(0.05, 0.06, 0.08, alpha);
+  gl_FragColor = vec4(0.04, 0.05, 0.08, alpha);
 }
 `;
 
@@ -900,6 +1116,7 @@ uniform float uLife; // 1.0 fresh -> 0.0 faded
 uniform float uArcSpan;
 uniform float uIsFull;
 uniform vec3 uColor;
+uniform sampler2D uBrushTex;
 varying vec2 vUv;
 ${NOISE_GLSL}
 
@@ -908,28 +1125,32 @@ void main() {
   float r = length(p);
   float ang = atan(p.y, p.x);
 
-  float halfSpan = uArcSpan * 0.5;
-  float angMask = 1.0 - smoothstep(halfSpan - 0.30, halfSpan + 0.08, abs(ang));
-  // Double-layer calligraphic dry-brush sweep (浓墨外鞘 + 饱和中锋 + 锐利剑芒)
-  float thickness = mix(0.016, uIsFull > 0.5 ? 0.175 : 0.135, angMask * angMask) * (0.58 + 0.42 * uLife);
-  float radCenter = 0.68 + (1.0 - uLife) * 0.24;
-  float distToBlade = abs(r - radCenter);
-  float dryBrush = fbm(vec2(ang * 13.0, r * 20.0 + uLife * 2.8));
-  float bristle = smoothstep(0.20, 0.72, dryBrush);
+  float halfSpan = max(0.08, uArcSpan * 0.5);
+  float angNorm = clamp((ang + halfSpan) / (2.0 * halfSpan), 0.0, 1.0);
+  float angMask = 1.0 - smoothstep(halfSpan - 0.28, halfSpan + 0.08, abs(ang));
+  // Double-layer hand-painted calligraphic dry-brush sweep (飞白毛笔贴图 + 浓墨外鞘 + 炽亮剑芒)
+  float thickness = mix(0.022, uIsFull > 0.5 ? 0.145 : 0.118, angMask * angMask) * (0.64 + 0.36 * uLife);
+  float radCenter = 0.70 + (1.0 - uLife) * 0.22;
+  float distToBlade = r - radCenter;
+  float brushV = clamp((distToBlade / max(0.022, thickness * 1.55)) * 0.5 + 0.5, 0.0, 1.0);
+  float brushTexA = texture2D(uBrushTex, vec2(angNorm, brushV)).a;
+  float feibai = smoothstep(0.18, 0.84, brushTexA);
+  float dryNoise = fbm(vec2(ang * 14.0, r * 24.0 + uLife * 2.8));
+  float bristle = clamp(feibai * 1.12 + (dryNoise - 0.50) * 0.34, 0.0, 1.0);
 
-  float outerSheath = (1.0 - smoothstep(thickness * 0.58, thickness * 1.38, distToBlade)) * angMask;
-  float midBlade = (1.0 - smoothstep(thickness * 0.16, thickness * 0.78, distToBlade)) * angMask * mix(0.55, 1.0, bristle);
-  float trailOuter = (1.0 - smoothstep(0.0, thickness * 1.60, abs(r - (radCenter - 0.08)))) * angMask * 0.42 * bristle;
-  float core = (1.0 - smoothstep(0.0, thickness * 0.16, distToBlade)) * angMask;
+  float outerSheath = (1.0 - smoothstep(thickness * 0.60, thickness * 1.38, abs(distToBlade))) * angMask * (0.28 + 0.72 * smoothstep(0.08, 0.54, brushTexA));
+  float midBlade = (1.0 - smoothstep(thickness * 0.16, thickness * 0.86, abs(distToBlade))) * angMask * mix(0.24, 1.0, bristle);
+  float trailOuter = (1.0 - smoothstep(0.0, thickness * 1.42, abs(r - (radCenter - 0.08)))) * angMask * 0.56 * feibai;
+  float core = (1.0 - smoothstep(0.0, thickness * 0.16, abs(distToBlade))) * angMask * (0.48 + 0.52 * bristle);
 
-  vec3 inkSheath = vec3(0.04, 0.07, 0.09);
-  vec3 bladePigment = uIsFull > 0.5 ? vec3(0.86, 0.60, 0.12) : uColor * 0.90;
-  vec3 coreCol = uIsFull > 0.5 ? vec3(1.04, 0.92, 0.56) : vec3(0.92, 1.02, 0.98);
-  vec3 col = mix(inkSheath, bladePigment, clamp(midBlade * 1.15 + trailOuter * 0.55, 0.0, 1.0));
-  col = mix(col, coreCol, core * (uIsFull > 0.5 ? 0.92 : 0.76));
-  float alpha = clamp(max(outerSheath * 0.80, midBlade * 0.98 + trailOuter * 0.65) * smoothstep(0.0, 0.24, uLife), 0.0, 0.98);
-  if (alpha < 0.01) discard;
-  gl_FragColor = vec4(min(col, vec3(1.06)), alpha);
+  vec3 inkSheath = vec3(0.03, 0.05, 0.08);
+  vec3 bladePigment = uIsFull > 0.5 ? vec3(0.92, 0.62, 0.14) : uColor * 0.96;
+  vec3 coreCol = uIsFull > 0.5 ? vec3(1.16, 1.04, 0.68) : vec3(1.02, 1.14, 1.08);
+  vec3 col = mix(inkSheath, bladePigment, clamp(midBlade * 1.24 + trailOuter * 0.48, 0.0, 1.0));
+  col = mix(col, coreCol, core * (uIsFull > 0.5 ? 0.96 : 0.86));
+  float alpha = clamp(max(outerSheath * 0.84, midBlade * 0.98 + trailOuter * 0.66) * smoothstep(0.0, 0.24, uLife), 0.0, 0.96);
+  if (alpha < 0.015) discard;
+  gl_FragColor = vec4(min(col, vec3(1.16)), alpha);
 }
 `;
 
@@ -1250,20 +1471,23 @@ void main() {
 export const BOLT_RIBBON_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uOpacity;
+uniform float uTime;
 varying vec2 vUv;
+${NOISE_GLSL}
 void main() {
-  float dx = abs(vUv.x - 0.5) * 2.0;
-  float outer = 1.0 - smoothstep(0.45, 1.0, dx);
-  float mid = 1.0 - smoothstep(0.18, 0.68, dx);
-  float core = 1.0 - smoothstep(0.0, 0.22, dx);
+  float jitter = (vnoise(vec2(vUv.y * 18.0, uTime * 36.0)) - 0.5) * 0.14;
+  float dx = abs(vUv.x - 0.5 + jitter) * 2.0;
+  float outer = 1.0 - smoothstep(0.42, 1.0, dx);
+  float mid = 1.0 - smoothstep(0.16, 0.66, dx);
+  float core = 1.0 - smoothstep(0.0, 0.24, dx);
   // Soft fade into sky at top (vUv.y=0) and bright hot tip at ground (vUv.y=1)
-  float lenFade = smoothstep(0.0, 0.20, vUv.y) * (0.84 + 0.26 * smoothstep(0.70, 1.0, vUv.y));
-  vec3 edgeInk = vec3(0.06, 0.04, 0.14);
-  vec3 col = mix(edgeInk, uColor * 0.90, mid);
-  col = mix(col, vec3(1.02, 0.96, 0.88), core * 0.90);
-  float alpha = max(outer * 0.62, mid * 0.92 + core * 0.96) * lenFade * uOpacity;
+  float lenFade = smoothstep(0.0, 0.18, vUv.y) * (0.86 + 0.28 * smoothstep(0.68, 1.0, vUv.y));
+  vec3 edgeInk = vec3(0.05, 0.03, 0.14);
+  vec3 col = mix(edgeInk, uColor * 0.96, mid);
+  col = mix(col, vec3(1.18, 1.12, 1.22), core * 0.96);
+  float alpha = max(outer * 0.64, mid * 0.94 + core * 0.98) * lenFade * uOpacity;
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.08)), clamp(alpha, 0.0, 0.98));
+  gl_FragColor = vec4(min(col, vec3(1.18)), clamp(alpha, 0.0, 0.98));
 }
 `;
 
@@ -1311,19 +1535,17 @@ void main() {
 `;
 
 /**
- * 3D Ancient Flying Sword / Colossal Town-Peak Sword (explicit InstancedBufferAttributes, no USE_INSTANCING_COLOR dependency).
+ * 3D Crossed-Plane Hand-Painted Gongbi-Shuimo Ancient Flying Sword / Colossal Town-Peak Sword.
  * aSwordMeta: x=lifeRatio(0..1), y=colossalFlag(0/1), z=impactGlow(0..1), w=seed
  */
 export const ANCIENT_SWORD_VERT = /* glsl */ `
 attribute vec4 aSwordMeta;
 attribute vec3 aTint;
-varying vec3 vLocalPos;
-varying vec3 vNormalDir;
+varying vec2 vUv;
 varying vec4 vMeta;
 varying vec3 vTint;
 void main() {
-  vLocalPos = position;
-  vNormalDir = normalize(normal);
+  vUv = uv;
   vMeta = aSwordMeta;
   vTint = aTint;
   vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
@@ -1333,42 +1555,40 @@ void main() {
 
 export const ANCIENT_SWORD_FRAG = /* glsl */ `
 uniform float uTime;
-varying vec3 vLocalPos;
-varying vec3 vNormalDir;
+uniform sampler2D uSwordTex;
+varying vec2 vUv;
 varying vec4 vMeta;
 varying vec3 vTint;
 ${NOISE_GLSL}
 void main() {
+  vec4 tex = texture2D(uSwordTex, vUv);
+  if (tex.a < 0.16) discard;
+
   float lifeRatio = clamp(vMeta.x, 0.0, 1.0);
   float isColossal = vMeta.y;
   float impactGlow = clamp(vMeta.z, 0.0, 1.0);
   float seed = vMeta.w;
 
-  // Geometry local space: tip at y=0, guard near y=2.0, pommel near y=2.75
-  float y = vLocalPos.y;
-  float isGuardOrHilt = smoothstep(1.86, 2.02, y);
-  float isTipEdge = 1.0 - smoothstep(0.0, 0.45, y);
-  float spine = 1.0 - smoothstep(0.0, 0.08, abs(vLocalPos.x));
-  float rim = pow(clamp(1.0 - abs(vNormalDir.z), 0.0, 1.0), 1.4);
-  float sheen = 0.55 + 0.45 * vNormalDir.y + 0.25 * abs(vNormalDir.x);
+  vec3 raw = tex.rgb;
+  float lum = dot(raw, vec3(0.299, 0.587, 0.114));
+  // Preserve antique bronze dragon crossguard & dark sumi outlines while tinting celadon-jade blade segments
+  float maxGB = max(raw.g, raw.b);
+  float jadeExcess = maxGB - raw.r;
+  float isJade = smoothstep(0.012, 0.068, jadeExcess) * smoothstep(0.08, 0.24, jadeExcess / max(0.04, maxGB));
+  float isBladeY = 1.0 - smoothstep(0.62, 0.72, vUv.y);
+  vec3 targetTint = isColossal > 0.5 ? mix(vTint, vec3(1.06, 0.84, 0.34), 0.72) : vTint;
+  vec3 tinted = clamp(targetTint * (0.58 + lum * 0.92), vec3(0.0), vec3(1.14));
+  vec3 col = mix(raw, tinted, isJade * isBladeY * 0.78);
 
-  // Bold dark sumi fuller & edge outline -> saturated jade/cyan steel blade -> antique brass-gold guard
-  vec3 steel = mix(vec3(0.05, 0.09, 0.11), vTint * (0.86 + isColossal * 0.18), clamp(rim * 0.72 + 0.28, 0.0, 1.0));
-  vec3 bladeCol = mix(steel, vec3(0.92, 0.98, 0.96), (1.0 - spine) * 0.22 + isTipEdge * 0.28);
-  bladeCol = mix(vec3(0.04, 0.06, 0.08), bladeCol, smoothstep(0.04, 0.26, abs(vNormalDir.z)));
-  float rune = step(0.62, sin(y * 14.0 + uTime * 3.0 + seed * 5.0)) * spine * (1.0 - isGuardOrHilt);
-  bladeCol += mix(vTint * 0.85, vec3(0.98, 0.80, 0.34), isColossal * 0.78) * (rune * 0.36 + impactGlow * 0.38);
+  // Flowing HDR rune pulse down the blade spine
+  float spine = (1.0 - smoothstep(0.0, 0.045, abs(vUv.x - 0.5))) * smoothstep(0.10, 0.20, vUv.y) * isBladeY;
+  float runeWave = 0.55 + 0.45 * sin(vUv.y * 26.0 - uTime * 8.5 + seed * 5.0);
+  vec3 glowCol = isColossal > 0.5 ? vec3(1.18, 0.96, 0.46) : mix(vTint * 1.12, vec3(0.96, 1.12, 1.14), 0.45);
+  col += glowCol * (spine * runeWave * 0.38 + impactGlow * 0.42 * isBladeY);
 
-  vec3 brass = mix(vec3(0.20, 0.13, 0.05), vec3(0.94, 0.72, 0.26), sheen * 0.82);
-  vec3 col = mix(bladeCol, brass, isGuardOrHilt);
-  if (isColossal > 0.5) {
-    float goldVein = (1.0 - smoothstep(0.0, 0.06, abs(fbm(vec2(vLocalPos.x * 12.0, y * 4.5)) - 0.5))) * (1.0 - isGuardOrHilt);
-    col = mix(col, vec3(1.00, 0.82, 0.34), goldVein * 0.68);
-  }
-
-  float alpha = smoothstep(0.0, 0.24, lifeRatio) * 0.98;
-  if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
+  float alpha = smoothstep(0.0, 0.24, lifeRatio) * tex.a;
+  if (alpha < 0.04) discard;
+  gl_FragColor = vec4(min(col, vec3(1.16)), alpha);
 }
 `;
 
@@ -1408,7 +1628,7 @@ void main() {
 `;
 
 /**
- * Multi-style ink-wash player projectile InstancedMesh shader (replaces flat solid rectangles!).
+ * Multi-style ink-wash player projectile InstancedMesh shader (sampled with hand-painted brush slash texture!).
  * aProjMeta: x=kindId (0=sword_arc, 1=willow_wheel, 2=thunder_spear, 3=lotus_blade, 4=fire_orb, 5=leaf_blade), y=lifeRatio, z=spin, w=extra
  */
 export const PLAYER_PROJ_VERT = /* glsl */ `
@@ -1428,6 +1648,7 @@ void main() {
 
 export const PLAYER_PROJ_FRAG = /* glsl */ `
 uniform float uTime;
+uniform sampler2D uBrushTex;
 varying vec2 vUv;
 varying vec4 vMeta;
 varying vec3 vTint;
@@ -1444,16 +1665,19 @@ void main() {
   if (kind < 0.5) {
     // 0: Wide crescent dry-brush sword wave (剑影分光) — travels toward +X
     vec2 q = p;
-    float arcD = abs(length(q + vec2(0.45, 0.0)) - 1.02);
+    float arcD = length(q + vec2(0.45, 0.0)) - 1.02;
     float maskX = smoothstep(-0.35, 0.25, q.x) * (1.0 - smoothstep(0.68, 1.0, q.x));
-    float taper = max(0.05, 1.0 - q.y * q.y * 0.92);
-    float brush = smoothstep(0.20, 0.74, fbm(vec2(q.y * 8.0, q.x * 10.0 - uTime * 6.0)));
-    float outline = (1.0 - smoothstep(0.18 * taper, 0.38 * taper, arcD)) * maskX;
-    float body = (1.0 - smoothstep(0.04 * taper, 0.24 * taper, arcD)) * maskX * mix(0.55, 1.0, brush);
-    float core = (1.0 - smoothstep(0.0, 0.075 * taper, arcD)) * maskX;
-    alpha = clamp(max(outline * 0.84, body * 0.98), 0.0, 0.98);
-    col = mix(vec3(0.04, 0.07, 0.09), vTint * 0.92, smoothstep(0.08, 0.65, body));
-    col = mix(col, vec3(0.96, 1.04, 1.00), core * 0.82);
+    float taper = max(0.06, 1.0 - q.y * q.y * 0.90);
+    float bU = clamp(q.y * 0.5 + 0.5, 0.0, 1.0);
+    float bV = clamp((arcD / max(0.04, 0.36 * taper)) * 0.5 + 0.5, 0.0, 1.0);
+    float bTex = texture2D(uBrushTex, vec2(bU, bV)).a;
+    float brush = clamp(bTex * 1.18 + (fbm(vec2(q.y * 8.0, q.x * 10.0 - uTime * 6.0)) - 0.5) * 0.22, 0.0, 1.0);
+    float outline = (1.0 - smoothstep(0.18 * taper, 0.42 * taper, abs(arcD))) * maskX * (0.4 + 0.6 * smoothstep(0.06, 0.45, bTex));
+    float body = (1.0 - smoothstep(0.04 * taper, 0.28 * taper, abs(arcD))) * maskX * mix(0.45, 1.0, brush);
+    float core = (1.0 - smoothstep(0.0, 0.08 * taper, abs(arcD))) * maskX * (0.55 + 0.45 * bTex);
+    alpha = clamp(max(outline * 0.88, body * 0.98), 0.0, 0.98);
+    col = mix(vec3(0.03, 0.06, 0.09), vTint * 0.96, smoothstep(0.08, 0.65, body));
+    col = mix(col, vec3(1.04, 1.14, 1.08), core * 0.88);
   } else if (kind < 1.5) {
     // 1: Spinning 4-blade willow wind wheel (回风拂柳剑)
     float cs = cos(spin);
@@ -1468,7 +1692,7 @@ void main() {
     float hub = 1.0 - smoothstep(0.08, 0.24, r);
     alpha = clamp(max(max(outerHalo * 0.78, ringHalo * 0.72), blade * 0.96 + ring + hub * 0.90), 0.0, 0.98);
     col = mix(vec3(0.04, 0.08, 0.09), vTint * 0.92, clamp(blade * 0.95 + ring * 0.70, 0.0, 1.0));
-    col = mix(col, vec3(0.98, 1.02, 0.86), hub * 0.84 + ring * 0.30);
+    col = mix(col, vec3(1.04, 1.10, 0.92), hub * 0.84 + ring * 0.30);
   } else if (kind < 2.5) {
     // 2: Jagged violet thunder spear (紫霄雷矛)
     float lenM = 1.0 - smoothstep(0.75, 1.0, abs(p.x));
@@ -1479,17 +1703,18 @@ void main() {
     float core = (1.0 - smoothstep(0.0, 0.10, abs(p.y))) * lenM;
     alpha = clamp(max(outerTip * 0.82, (tip * 0.84 + arc * 0.78) * lenM), 0.0, 0.98);
     col = mix(vec3(0.06, 0.04, 0.12), vTint * 0.94, clamp(tip * 0.92 + arc * 0.65, 0.0, 1.0));
-    col = mix(col, vec3(1.02, 0.94, 1.08), core * 0.86);
+    col = mix(col, vec3(1.12, 1.02, 1.18), core * 0.90);
   } else if (kind < 3.5) {
-    // 3: Curved Cyan-Gold Lotus Petal Blade (青莲剑刃)
-    float curve = abs(p.y - (p.x * p.x * 0.28 - 0.12));
-    float taper = max(0.05, 1.0 - p.x * p.x * 0.95);
-    float outline = 1.0 - smoothstep(0.18 * taper, 0.44 * taper, curve);
-    float blade = 1.0 - smoothstep(0.05 * taper, 0.28 * taper, curve);
-    float core = 1.0 - smoothstep(0.0, 0.095 * taper, curve);
-    alpha = clamp(max(outline * 0.82, blade * 0.96), 0.0, 0.98);
-    col = mix(vec3(0.04, 0.08, 0.09), vTint * 0.90, clamp(blade * 1.1, 0.0, 1.0));
-    col = mix(col, vec3(0.98, 0.90, 0.50), core * 0.78);
+    // 3: Curved Cyan-Gold Lotus Petal Blade (青莲剑刃) with dry-brush feibai streaks
+    float curveD = p.y - (p.x * p.x * 0.28 - 0.12);
+    float taper = max(0.06, 1.0 - p.x * p.x * 0.92);
+    float bTex = texture2D(uBrushTex, vec2(clamp(p.x * 0.5 + 0.5, 0.0, 1.0), clamp((curveD / max(0.05, 0.42 * taper)) * 0.5 + 0.5, 0.0, 1.0))).a;
+    float outline = (1.0 - smoothstep(0.18 * taper, 0.46 * taper, abs(curveD))) * (0.4 + 0.6 * smoothstep(0.05, 0.42, bTex));
+    float blade = (1.0 - smoothstep(0.05 * taper, 0.30 * taper, abs(curveD))) * mix(0.55, 1.0, bTex);
+    float core = (1.0 - smoothstep(0.0, 0.10 * taper, abs(curveD))) * (0.55 + 0.45 * bTex);
+    alpha = clamp(max(outline * 0.86, blade * 0.96), 0.0, 0.98);
+    col = mix(vec3(0.04, 0.08, 0.09), vTint * 0.94, clamp(blade * 1.12, 0.0, 1.0));
+    col = mix(col, vec3(1.12, 1.02, 0.56), core * 0.84);
   } else if (kind < 4.5) {
     // 4: Blazing tossed fire pill orb with comet tail (离火抛丹)
     float n = fbm(p * 4.5 - vec2(uTime * 6.0, 0.0));
@@ -1498,8 +1723,8 @@ void main() {
     float tail = smoothstep(-0.98, 0.18, p.x) * (1.0 - smoothstep(0.0, 0.54, abs(p.y) + (n - 0.5) * 0.26)) * (1.0 - smoothstep(0.26, 0.58, p.x));
     float core = 1.0 - smoothstep(0.0, 0.30, length(p - vec2(0.22, 0.0)));
     alpha = clamp(max(orbHalo * 0.86, orb * 0.98 + tail * 0.88), 0.0, 0.98);
-    col = mix(vec3(0.08, 0.03, 0.03), vec3(0.94, 0.26, 0.10), clamp(tail * 0.88 + orb * 0.65, 0.0, 1.0));
-    col = mix(col, vec3(1.04, 0.78, 0.28), core * 0.88);
+    col = mix(vec3(0.08, 0.03, 0.03), vec3(0.96, 0.28, 0.10), clamp(tail * 0.88 + orb * 0.65, 0.0, 1.0));
+    col = mix(col, vec3(1.16, 0.88, 0.34), core * 0.92);
   } else {
     // 5: Sharp ink bamboo leaf / bronze stele blade
     float d = abs(p.y) / max(0.05, 1.0 - p.x * p.x * 0.95);
@@ -1513,7 +1738,7 @@ void main() {
 
   alpha *= smoothstep(0.0, 0.15, life);
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.14)), alpha);
 }
 `;
 
@@ -1549,32 +1774,42 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0;
 
   if (phase < 0.5) {
-    // Comet head at y=-0.62, roaring flame & dark sumi smoke trail upward to y=+1.0
+    // Comet head at y=-0.62, roaring painterly ink-flame & dark sumi smoke trail upward to y=+1.0
     float n = fbm(vec2(p.x * 5.0 + seed, p.y * 4.5 - uTime * 7.0));
+    float lick = fbm(vec2(p.x * 11.0 - seed, p.y * 8.0 - uTime * 11.5));
     float headD = length((p - vec2(0.0, -0.58)) * vec2(1.0, 1.25));
-    float core = 1.0 - smoothstep(0.0, 0.30, headD);
-    float mid = 1.0 - smoothstep(0.14, 0.48, headD + (n - 0.5) * 0.20);
-    float outer = 1.0 - smoothstep(0.28, 0.64, headD + (n - 0.5) * 0.22);
-    float tailW = mix(0.48, 0.16, clamp((p.y + 0.6) / 1.6, 0.0, 1.0));
-    float tail = step(-0.62, p.y) * (1.0 - smoothstep(tailW * 0.35, tailW + 0.18, abs(p.x + (n - 0.5) * 0.24))) * (1.0 - smoothstep(0.2, 1.0, p.y));
-    vec3 smoke = mix(vec3(0.06, 0.03, 0.04), vec3(0.90, 0.24, 0.09), smoothstep(0.25, 0.90, 1.0 - (p.y + 0.6) * 0.68));
-    vec3 col = mix(smoke, vec3(1.04, 0.78, 0.28), clamp(core * 1.05 + mid * 0.38, 0.0, 1.0));
-    float alpha = clamp(outer * 0.96 + tail * 0.90, 0.0, 0.98);
+    float core = 1.0 - smoothstep(0.0, 0.28, headD);
+    float mid = 1.0 - smoothstep(0.14, 0.48, headD + (n - 0.5) * 0.22);
+    float outer = 1.0 - smoothstep(0.26, 0.66, headD + (n - 0.5) * 0.26 + (lick - 0.5) * 0.14);
+    float tailW = mix(0.48, 0.14, clamp((p.y + 0.6) / 1.6, 0.0, 1.0));
+    float tail = step(-0.62, p.y) * (1.0 - smoothstep(tailW * 0.30, tailW + 0.20, abs(p.x + (n - 0.5) * 0.28))) * (1.0 - smoothstep(0.22, 1.0, p.y));
+    vec3 smoke = mix(vec3(0.05, 0.025, 0.035), vec3(0.96, 0.26, 0.08), smoothstep(0.20, 0.90, 1.0 - (p.y + 0.6) * 0.65));
+    vec3 col = mix(smoke, vec3(1.16, 0.88, 0.32), clamp(core * 1.15 + mid * 0.44, 0.0, 1.0));
+    float alpha = clamp(outer * 0.96 + tail * 0.92, 0.0, 0.98);
     if (alpha < 0.02) discard;
-    gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
+    gl_FragColor = vec4(min(col, vec3(1.16)), alpha);
   } else {
-    // Impact rising fire pillar plume with charred-sumi edge
+    // Impact rising karma-flame plume with seamless ground-intersection feathering (NO flat bottom cut!)
     float fade = 1.0 - prog;
-    float n = fbm(vec2(p.x * 4.5 + seed, vUv.y * 5.0 - uTime * 6.5));
-    float width = mix(0.70, 0.36, vUv.y) * (0.75 + 0.45 * prog);
-    float outer = (1.0 - smoothstep(width * 0.48, width + 0.22, abs(p.x + (n - 0.5) * 0.28))) * (1.0 - smoothstep(0.45, 0.98, vUv.y));
-    float body = (1.0 - smoothstep(width * 0.25, width + 0.10, abs(p.x + (n - 0.5) * 0.28))) * (1.0 - smoothstep(0.45, 0.98, vUv.y));
-    float hotCore = (1.0 - smoothstep(0.0, width * 0.40, abs(p.x))) * (1.0 - smoothstep(0.18, 0.72, vUv.y));
-    vec3 col = mix(vec3(0.08, 0.04, 0.03), vec3(0.94, 0.26, 0.10), smoothstep(0.1, 0.62, body));
-    col = mix(col, vec3(1.04, 0.80, 0.30), hotCore * fade * 1.05);
-    float alpha = max(outer * 0.78, body) * smoothstep(0.0, 0.18, fade) * 0.92;
+    float n1 = fbm(vec2(p.x * 4.5 + seed, vUv.y * 5.2 - uTime * 7.2));
+    float n2 = fbm(vec2(p.x * 10.5 - seed * 0.6, vUv.y * 9.0 - uTime * 11.0));
+    float bottomFeather = smoothstep(0.0, 0.16, vUv.y);
+    float baseFlare = (1.0 - smoothstep(0.02, 0.34, vUv.y)) * 0.32;
+    float width = (mix(0.68, 0.30, vUv.y) + baseFlare) * (0.76 + 0.44 * prog);
+    float warp = (n1 - 0.5) * 0.34 + (n2 - 0.5) * 0.16;
+    float absX = abs(p.x + warp * (0.35 + 0.65 * vUv.y));
+    float topTaper = 1.0 - smoothstep(0.38, 0.98, vUv.y + (n2 - 0.5) * 0.24);
+    float outer = (1.0 - smoothstep(width * 0.46, width + 0.24, absX)) * topTaper;
+    float body = (1.0 - smoothstep(width * 0.22, width + 0.08, absX)) * topTaper;
+    float hotCore = (1.0 - smoothstep(0.0, width * 0.38, abs(p.x + (n2 - 0.5) * 0.12))) * (1.0 - smoothstep(0.14, 0.72, vUv.y)) * smoothstep(0.02, 0.20, vUv.y);
+    // Crisp dark ink flame-tongues along outer contour
+    float inkOutline = outer * (1.0 - smoothstep(0.15, 0.65, body));
+    vec3 col = mix(vec3(0.06, 0.025, 0.025), vec3(0.96, 0.26, 0.08), smoothstep(0.08, 0.58, body));
+    col = mix(col, vec3(0.05, 0.02, 0.02), inkOutline * 0.58);
+    col = mix(col, vec3(1.18, 0.90, 0.34), clamp(hotCore * fade * 1.25, 0.0, 1.0));
+    float alpha = max(outer * 0.80, body) * bottomFeather * smoothstep(0.0, 0.18, fade) * 0.94;
     if (alpha < 0.02) discard;
-    gl_FragColor = vec4(min(col, vec3(1.08)), alpha);
+    gl_FragColor = vec4(min(col, vec3(1.16)), alpha);
   }
 }
 `;

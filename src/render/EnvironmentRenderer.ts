@@ -59,10 +59,14 @@ export class EnvironmentRenderer {
 
   constructor(
     scene: THREE.Scene,
-    sceneryTextures: Record<SceneryKey, THREE.Texture>
+    sceneryTextures: Record<SceneryKey, THREE.Texture>,
+    lightPositions?: THREE.Vector4[],
+    lightColors?: THREE.Vector3[]
   ) {
     this.sceneryTextures = sceneryTextures;
     const pineTexture = sceneryTextures.pine;
+    const fallbackPos = Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 0, 0));
+    const fallbackCol = Array.from({ length: 12 }, () => new THREE.Vector3(0, 0, 0));
     // 1. Dynamic fading ink splatter canvas over the grand floating realm (2048px)
     this.inkCanvas = document.createElement("canvas");
     this.inkCanvas.width = this.inkSize;
@@ -86,6 +90,8 @@ export class EnvironmentRenderer {
         uAccentColor: { value: new THREE.Color("#8F8A7B") },
         uFogColor: { value: new THREE.Color("#DED7C6") },
         uInkMap: { value: this.inkTex },
+        uLightPos: { value: lightPositions ?? fallbackPos },
+        uLightCol: { value: lightColors ?? fallbackCol },
       },
       vertexShader: GROUND_VERT,
       fragmentShader: GROUND_FRAG,

@@ -99,6 +99,10 @@ async function bootstrap(): Promise<void> {
     starPillarTex,
     thunderHalberdTex,
     chaosSwordTex,
+    immortalMeditate,
+    immortalCleave,
+    ancientSword,
+    brushSlash,
   ] = await Promise.all([
     loadInkTexture(loader, "./assets/immortal.png"),
     loadInkTexture(loader, "./assets/immortal-tier1.png"),
@@ -132,6 +136,10 @@ async function bootstrap(): Promise<void> {
     loadInkTexture(loader, "./assets/scenery-star-pillar.png"),
     loadInkTexture(loader, "./assets/scenery-thunder-halberd.png"),
     loadInkTexture(loader, "./assets/scenery-chaos-sword.png"),
+    loadInkTexture(loader, "./assets/immortal-meditate.png"),
+    loadInkTexture(loader, "./assets/immortal-cleave.png"),
+    loadInkTexture(loader, "./assets/vfx-ancient-sword.png"),
+    loadInkTexture(loader, "./assets/vfx-brush-slash.png"),
   ]);
 
   let engineRef: GameEngine | null = null;
@@ -192,6 +200,10 @@ async function bootstrap(): Promise<void> {
     {
       immortal,
       immortalTiers: [immortal, immortalTier1, immortalTier2, immortalTier3, immortalTier4],
+      immortalMeditate,
+      immortalCleave,
+      ancientSword,
+      brushSlash,
       crow,
       wolf,
       golem,
@@ -223,6 +235,7 @@ async function bootstrap(): Promise<void> {
     { onHudUpdate: handleHudUpdate }
   );
   engineRef = engine;
+  uiRoot.insertBefore(engine.combatText.canvas, uiRoot.firstChild);
   cave.render(true, engine.save.snapshot);
   engine.start();
 

@@ -27,18 +27,66 @@ interface MonsterBatch {
   extras: Float32Array;
   deathColors: Float32Array;
   tilts: Float32Array;
+  anims: Float32Array;
   attrOffset: THREE.InstancedBufferAttribute;
   attrState: THREE.InstancedBufferAttribute;
   attrExtra: THREE.InstancedBufferAttribute;
   attrDeath: THREE.InstancedBufferAttribute;
   attrTilt: THREE.InstancedBufferAttribute;
+  attrAnim: THREE.InstancedBufferAttribute;
   uniforms: Record<string, THREE.IUniform>;
   count: number;
 }
 
+interface AfterimageSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  age: number;
+  maxAge: number;
+}
+
+const MAX_AFTERIMAGES = 6;
+
+const AFTERIMAGE_VERT = /* glsl */ `
+attribute vec3 aOffset;
+attribute vec3 aScaleAge; // x: sx, y: sy, z: alpha
+uniform vec3 uCameraRight;
+uniform vec3 uCameraUp;
+varying vec2 vUv;
+varying float vAlpha;
+void main() {
+  vUv = vec2(aScaleAge.x < 0.0 ? 1.0 - uv.x : uv.x, uv.y);
+  vAlpha = aScaleAge.z;
+  vec3 worldPos = aOffset
+    + uCameraRight * (position.x * abs(aScaleAge.x))
+    + uCameraUp * (position.y * aScaleAge.y);
+  gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+}
+`;
+
+const AFTERIMAGE_FRAG = /* glsl */ `
+uniform sampler2D uMap;
+uniform vec3 uColor;
+varying vec2 vUv;
+varying float vAlpha;
+void main() {
+  vec4 tex = texture2D(uMap, vUv);
+  if (tex.a < 0.08) discard;
+  float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+  vec3 col = mix(vec3(0.06, 0.09, 0.12), uColor * 1.15, clamp(0.35 + lum * 0.65, 0.0, 1.0));
+  gl_FragColor = vec4(col, tex.a * vAlpha);
+}
+`;
+
 export interface EntityTexturePack {
   immortal: THREE.Texture;
   immortalTiers?: THREE.Texture[];
+  immortalMeditate?: THREE.Texture;
+  immortalCleave?: THREE.Texture;
   crow: THREE.Texture;
   wolf: THREE.Texture;
   golem: THREE.Texture;
@@ -58,6 +106,8 @@ export interface EntityTexturePack {
 
 export class EntityRenderer {
   private readonly immortalTiers: THREE.Texture[];
+  private readonly immortalMeditateTex: THREE.Texture;
+  private readonly immortalCleaveTex: THREE.Texture;
   private readonly immortalMat: THREE.ShaderMaterial;
   private readonly immortalMesh: THREE.Mesh;
   private readonly immortalShadow: THREE.Mesh;
@@ -67,6 +117,22 @@ export class EntityRenderer {
   private readonly immortalPedestalMesh: THREE.Mesh;
   private readonly ascensionPillarMat: THREE.ShaderMaterial;
   private readonly ascensionPillarMesh: THREE.Mesh;
+
+  private readonly afterimageMesh: THREE.Mesh;
+  private readonly afterimageMat: THREE.ShaderMaterial;
+  private readonly afterimages: AfterimageSlot[] = [];
+  private readonly ghostOffsets = new Float32Array(MAX_AFTERIMAGES * 3);
+  private readonly ghostScaleAge = new Float32Array(MAX_AFTERIMAGES * 3);
+  private readonly ghostAttrOffset: THREE.InstancedBufferAttribute;
+  private readonly ghostAttrScaleAge: THREE.InstancedBufferAttribute;
+  private ghostCursor = 0;
+  private ghostSpawnAccum = 0;
+  private lastElapsed = 0;
+  private actionBlend = 0;
+  private activeActionPose: "tier" | "meditate" | "cleave" = "tier";
+
+  private readonly lightPositions: THREE.Vector4[];
+  private readonly lightColors: THREE.Vector3[];
 
   private readonly bossMat: THREE.ShaderMaterial;
   private readonly bossMesh: THREE.Mesh;
@@ -94,7 +160,21 @@ export class EntityRenderer {
   private readonly orbDummy = new THREE.Object3D();
   private readonly orbColor = new THREE.Color();
 
-  constructor(scene: THREE.Scene, textures: EntityTexturePack) {
+  get currentActionPose(): "tier" | "meditate" | "cleave" {
+    return this.activeActionPose;
+  }
+
+  constructor(
+    scene: THREE.Scene,
+    textures: EntityTexturePack,
+    lightPositions?: THREE.Vector4[],
+    lightColors?: THREE.Vector3[]
+  ) {
+    this.lightPositions =
+      lightPositions ?? Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 0, 0));
+    this.lightColors =
+      lightColors ?? Array.from({ length: 12 }, () => new THREE.Vector3(0, 0, 0));
+
     this.immortalTiers =
       textures.immortalTiers && textures.immortalTiers.length >= 5
         ? textures.immortalTiers
@@ -105,14 +185,18 @@ export class EntityRenderer {
             textures.immortal,
             textures.immortal,
           ];
+    this.immortalMeditateTex = textures.immortalMeditate ?? this.immortalTiers[0];
+    this.immortalCleaveTex = textures.immortalCleave ?? this.immortalTiers[0];
 
-    // 1. Player white-robed / evolved sword immortal (bottom-anchored billboard)
+    // 1. Player white-robed / evolved sword immortal (bottom-anchored billboard + action poses)
     const immGeo = new THREE.PlaneGeometry(3.2, 3.2, 8, 12);
     immGeo.translate(0, 1.56, 0);
     this.immortalMat = new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: this.immortalTiers[0] },
         uMapPrev: { value: this.immortalTiers[0] },
+        uActionMap: { value: this.immortalTiers[0] },
+        uActionBlend: { value: 0 },
         uTierBlend: { value: 0 },
         uTime: { value: 0 },
         uMoveAmt: { value: 0 },
@@ -127,6 +211,8 @@ export class EntityRenderer {
         uSchoolColor: { value: new THREE.Color("#2B7A78") },
         uLevelBurst: { value: 0 },
         uSwordIntent: { value: 0 },
+        uLightPos: { value: this.lightPositions },
+        uLightCol: { value: this.lightColors },
       },
       vertexShader: IMMORTAL_VERT,
       fragmentShader: IMMORTAL_FRAG,
@@ -139,19 +225,53 @@ export class EntityRenderer {
     this.immortalMesh.renderOrder = 20;
     scene.add(this.immortalMesh);
 
-    const pShadowGeo = new THREE.PlaneGeometry(2.55, 2.55);
+    const pShadowGeo = new THREE.PlaneGeometry(2.85, 2.85);
     pShadowGeo.rotateX(-Math.PI / 2);
     this.immortalShadow = new THREE.Mesh(
       pShadowGeo,
       new THREE.ShaderMaterial({
         vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-        fragmentShader: `varying vec2 vUv; void main(){ float r = length(vUv * 2.0 - 1.0); float a = (1.0 - smoothstep(0.08, 1.0, r)) * 0.56; if(a<0.01) discard; gl_FragColor = vec4(0.06, 0.08, 0.09, a); }`,
+        fragmentShader: SHADOW_FRAG,
         transparent: true,
         depthWrite: false,
       })
     );
     this.immortalShadow.position.y = 0.03;
     scene.add(this.immortalShadow);
+
+    // 1a. Dash/cleave ink-wash afterimage ghost trail (0 draw calls when inactive!)
+    const ghostGeo = new THREE.InstancedBufferGeometry();
+    const ghostQuad = new THREE.PlaneGeometry(3.2, 3.2);
+    ghostQuad.translate(0, 1.56, 0);
+    ghostGeo.index = ghostQuad.index;
+    ghostGeo.setAttribute("position", ghostQuad.getAttribute("position"));
+    ghostGeo.setAttribute("uv", ghostQuad.getAttribute("uv"));
+    this.ghostAttrOffset = new THREE.InstancedBufferAttribute(this.ghostOffsets, 3);
+    this.ghostAttrScaleAge = new THREE.InstancedBufferAttribute(this.ghostScaleAge, 3);
+    ghostGeo.setAttribute("aOffset", this.ghostAttrOffset);
+    ghostGeo.setAttribute("aScaleAge", this.ghostAttrScaleAge);
+    ghostGeo.instanceCount = 0;
+    for (let i = 0; i < MAX_AFTERIMAGES; i++) {
+      this.afterimages.push({ active: false, x: 0, y: 0, z: 0, sx: 1, sy: 1, age: 0, maxAge: 0.28 });
+    }
+    this.afterimageMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: this.immortalCleaveTex },
+        uColor: { value: new THREE.Color("#2B7A78") },
+        uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
+        uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
+      },
+      vertexShader: AFTERIMAGE_VERT,
+      fragmentShader: AFTERIMAGE_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.afterimageMesh = new THREE.Mesh(ghostGeo, this.afterimageMat);
+    this.afterimageMesh.visible = false;
+    this.afterimageMesh.frustumCulled = false;
+    this.afterimageMesh.renderOrder = 19;
+    scene.add(this.afterimageMesh);
 
     // 1b. v3.4 Back Regalia Billboard (elemental aura / Dharma ring / 16 god-rays / light plumes)
     const haloGeo = new THREE.PlaneGeometry(7.6, 7.2);
@@ -229,6 +349,8 @@ export class EntityRenderer {
       uniforms: {
         uMap: { value: textures.dragon },
         uMapPrev: { value: textures.dragon },
+        uActionMap: { value: textures.dragon },
+        uActionBlend: { value: 0 },
         uTierBlend: { value: 0 },
         uTime: { value: 0 },
         uMoveAmt: { value: 0.6 },
@@ -243,6 +365,8 @@ export class EntityRenderer {
         uSchoolColor: { value: new THREE.Color("#6D5AA8") },
         uLevelBurst: { value: 0 },
         uSwordIntent: { value: 0 },
+        uLightPos: { value: this.lightPositions },
+        uLightCol: { value: this.lightColors },
       },
       vertexShader: IMMORTAL_VERT,
       fragmentShader: IMMORTAL_FRAG,
@@ -269,20 +393,20 @@ export class EntityRenderer {
     scene.add(this.bossShadow);
 
     // 3. Instanced monster batches (frustumCulled MUST be false; hidden batches cost 0 drawCalls!)
-    this.crowBatch = this.createMonsterBatch(scene, textures.crow, MAX_MONSTERS);
-    this.wolfBatch = this.createMonsterBatch(scene, textures.wolf, MAX_MONSTERS);
-    this.golemBatch = this.createMonsterBatch(scene, textures.golem, MAX_MONSTERS);
-    this.foxBatch = this.createMonsterBatch(scene, textures.fox, 800);
-    this.impBatch = this.createMonsterBatch(scene, textures.imp, 800);
-    this.wraithBatch = this.createMonsterBatch(scene, textures.wraith, 800);
-    this.mantisBatch = this.createMonsterBatch(scene, textures.mantis, 800);
-    this.toadBatch = this.createMonsterBatch(scene, textures.toad, 800);
-    this.bronzeBatch = this.createMonsterBatch(scene, textures.bronze, 800);
-    this.wardenBatch = this.createMonsterBatch(scene, textures.warden, 160);
+    this.crowBatch = this.createMonsterBatch(scene, textures.crow, MAX_MONSTERS, 0);
+    this.wolfBatch = this.createMonsterBatch(scene, textures.wolf, MAX_MONSTERS, 1);
+    this.golemBatch = this.createMonsterBatch(scene, textures.golem, MAX_MONSTERS, 2);
+    this.foxBatch = this.createMonsterBatch(scene, textures.fox, 800, 3);
+    this.impBatch = this.createMonsterBatch(scene, textures.imp, 800, 4);
+    this.wraithBatch = this.createMonsterBatch(scene, textures.wraith, 800, 5);
+    this.mantisBatch = this.createMonsterBatch(scene, textures.mantis, 800, 6);
+    this.toadBatch = this.createMonsterBatch(scene, textures.toad, 800, 7);
+    this.bronzeBatch = this.createMonsterBatch(scene, textures.bronze, 800, 8);
+    this.wardenBatch = this.createMonsterBatch(scene, textures.warden, 160, 9);
 
-    // 4. Instanced grounded ink shadows
+    // 4. Instanced grounded directional ink shadows
     const shGeo = new THREE.InstancedBufferGeometry();
-    const baseQuad = new THREE.PlaneGeometry(1.15, 1.15);
+    const baseQuad = new THREE.PlaneGeometry(1.3, 1.3);
     shGeo.index = baseQuad.index;
     shGeo.setAttribute("position", baseQuad.getAttribute("position"));
     shGeo.setAttribute("uv", baseQuad.getAttribute("uv"));
@@ -325,7 +449,12 @@ export class EntityRenderer {
     scene.add(this.orbMesh);
   }
 
-  private createMonsterBatch(scene: THREE.Scene, tex: THREE.Texture, maxCount: number): MonsterBatch {
+  private createMonsterBatch(
+    scene: THREE.Scene,
+    tex: THREE.Texture,
+    maxCount: number,
+    archetypeId: number
+  ): MonsterBatch {
     const geo = new THREE.InstancedBufferGeometry();
     const quad = new THREE.PlaneGeometry(1, 1);
     quad.translate(0, 0.5, 0);
@@ -338,18 +467,21 @@ export class EntityRenderer {
     const extras = new Float32Array(maxCount * 4);
     const deathColors = new Float32Array(maxCount * 3);
     const tilts = new Float32Array(maxCount);
+    const anims = new Float32Array(maxCount * 2);
 
     const attrOffset = new THREE.InstancedBufferAttribute(offsets, 3);
     const attrState = new THREE.InstancedBufferAttribute(states, 4);
     const attrExtra = new THREE.InstancedBufferAttribute(extras, 4);
     const attrDeath = new THREE.InstancedBufferAttribute(deathColors, 3);
     const attrTilt = new THREE.InstancedBufferAttribute(tilts, 1);
+    const attrAnim = new THREE.InstancedBufferAttribute(anims, 2);
 
     geo.setAttribute("aOffset", attrOffset);
     geo.setAttribute("aState", attrState);
     geo.setAttribute("aExtra", attrExtra);
     geo.setAttribute("aDeathColor", attrDeath);
     geo.setAttribute("aHitTilt", attrTilt);
+    geo.setAttribute("aAnim", attrAnim);
     geo.instanceCount = 0;
 
     const uniforms: Record<string, THREE.IUniform> = {
@@ -357,9 +489,12 @@ export class EntityRenderer {
       uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
       uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
       uTime: { value: 0 },
+      uArchetype: { value: archetypeId },
       uEnvTint: { value: new THREE.Color("#FFFFFF") },
       uEnvMix: { value: 0.0 },
       uDarkMode: { value: 0.0 },
+      uLightPos: { value: this.lightPositions },
+      uLightCol: { value: this.lightColors },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -383,11 +518,13 @@ export class EntityRenderer {
       extras,
       deathColors,
       tilts,
+      anims,
       attrOffset,
       attrState,
       attrExtra,
       attrDeath,
       attrTilt,
+      attrAnim,
       uniforms,
       count: 0,
     };
@@ -409,7 +546,9 @@ export class EntityRenderer {
     dr: number,
     dg: number,
     db: number,
-    tilt: number
+    tilt: number,
+    animState: number,
+    bisectAngle: number
   ): void {
     const i = batch.count;
     if (i >= batch.attrOffset.count) return;
@@ -432,6 +571,8 @@ export class EntityRenderer {
     batch.deathColors[i * 3 + 2] = db;
 
     batch.tilts[i] = tilt;
+    batch.anims[i * 2] = animState;
+    batch.anims[i * 2 + 1] = bisectAngle;
     batch.count += 1;
   }
 
@@ -445,6 +586,7 @@ export class EntityRenderer {
     batch.attrExtra.needsUpdate = true;
     batch.attrDeath.needsUpdate = true;
     batch.attrTilt.needsUpdate = true;
+    batch.attrAnim.needsUpdate = true;
     batch.uniforms.uTime.value = elapsed;
     batch.uniforms.uCameraRight.value.copy(camRight);
     batch.uniforms.uCameraUp.value.copy(camUp);
@@ -458,9 +600,13 @@ export class EntityRenderer {
     camera: THREE.PerspectiveCamera,
     camRight: THREE.Vector3,
     camUp: THREE.Vector3,
-    darkStormMix = 0
+    darkStormMix = 0,
+    isMenu = false
   ): void {
-    // 1. Player immortal sprite + v3.4 bespoke 5-stage evolution & luminous VFX
+    const dt = Math.min(0.05, Math.max(0.001, elapsed - this.lastElapsed || 0.016));
+    this.lastElapsed = elapsed;
+
+    // 1. Player immortal sprite + v4.0 multi-pose switching + 4-school dyeing
     const tierVal = Math.max(0, Math.min(4, player.formTierSmooth));
     const burst = player.levelUpBurst;
     const tierScales = [1.0, 1.10, 1.22, 1.34, 1.46];
@@ -470,14 +616,46 @@ export class EntityRenderer {
     const baseFormScale = tierScales[lowIdx] + (tierScales[highIdx] - tierScales[lowIdx]) * tierFrac;
     const formScale = baseFormScale * (1 + burst * 0.06);
     const baseHover = tierVal >= 2.5 ? 0.14 + (tierVal - 2.5) * 0.12 : tierVal * 0.04;
-    const hoverY = baseHover + Math.sin(elapsed * 2.5) * (0.08 + tierVal * 0.022);
+
+    const wantsCleave = !isMenu && (player.cleaveFlashTimer > 0.02 || player.dashTimer > 0);
+    const wantsMeditate =
+      !isMenu && !wantsCleave && player.state === "meditating" && player.meditateProgress > 0.60 && burst < 0.35;
+    let targetActionBlend = 0;
+    let actionTex = this.immortalTiers[highIdx];
+    if (wantsCleave) {
+      targetActionBlend = 1;
+      actionTex = this.immortalCleaveTex;
+      this.activeActionPose = "cleave";
+      this.actionBlend = Math.min(1, Math.max(this.actionBlend + dt * 18, 0.92));
+    } else if (wantsMeditate) {
+      targetActionBlend = 1;
+      actionTex = this.immortalMeditateTex;
+      this.activeActionPose = "meditate";
+      if (player.meditateProgress >= 0.99) this.actionBlend = 1;
+      else this.actionBlend = Math.min(1, this.actionBlend + dt * 9);
+    } else {
+      targetActionBlend = 0;
+      this.activeActionPose = "tier";
+      this.actionBlend = Math.max(0, this.actionBlend - dt * 10);
+      if (this.actionBlend > 0.02) {
+        actionTex = this.immortalMat.uniforms.uActionMap.value as THREE.Texture;
+      }
+    }
+    void targetActionBlend;
+
+    const poseScaleBoost = this.activeActionPose === "cleave" ? 1.09 : this.activeActionPose === "meditate" ? 1.03 : 1.0;
+    const hoverY =
+      (this.activeActionPose === "meditate" ? baseHover + 0.18 : baseHover) +
+      Math.sin(elapsed * 2.5) * (0.08 + tierVal * 0.022);
     const moveAmt = player.state === "moving" || player.state === "dashing" ? 1 : 0;
 
     this.immortalMesh.position.set(player.x, hoverY, player.z);
     this.immortalMesh.quaternion.copy(camera.quaternion);
-    this.immortalMesh.scale.set(player.facingSign * formScale, formScale, 1);
+    this.immortalMesh.scale.set(player.facingSign * formScale * poseScaleBoost, formScale * poseScaleBoost, 1);
     this.immortalMat.uniforms.uMapPrev.value = this.immortalTiers[lowIdx];
     this.immortalMat.uniforms.uMap.value = this.immortalTiers[highIdx];
+    this.immortalMat.uniforms.uActionMap.value = actionTex;
+    this.immortalMat.uniforms.uActionBlend.value = this.actionBlend;
     this.immortalMat.uniforms.uTierBlend.value = tierFrac;
     this.immortalMat.uniforms.uTime.value = elapsed;
     this.immortalMat.uniforms.uMoveAmt.value = moveAmt;
@@ -492,8 +670,57 @@ export class EntityRenderer {
     this.immortalMat.uniforms.uSwordIntent.value = player.swordIntent;
 
     const shadowScale = 1 + tierVal * 0.07;
-    this.immortalShadow.position.set(player.x, 0.03, player.z);
+    this.immortalShadow.position.set(player.x - 0.16 * shadowScale, 0.03, player.z - 0.18 * shadowScale);
     this.immortalShadow.scale.set(shadowScale, shadowScale, 1);
+
+    // 1a. Dash / cleave afterimage ghost trail (0 draw calls when inactive!)
+    if (!isMenu && (player.dashTimer > 0 || player.cleaveFlashTimer > 0.04)) {
+      this.ghostSpawnAccum += dt;
+      if (this.ghostSpawnAccum >= 0.036) {
+        this.ghostSpawnAccum = 0;
+        const g = this.afterimages[this.ghostCursor];
+        this.ghostCursor = (this.ghostCursor + 1) % MAX_AFTERIMAGES;
+        g.active = true;
+        g.x = player.x;
+        g.y = hoverY;
+        g.z = player.z;
+        g.sx = player.facingSign * formScale * poseScaleBoost;
+        g.sy = formScale * poseScaleBoost;
+        g.age = 0;
+        g.maxAge = 0.28;
+      }
+    } else {
+      this.ghostSpawnAccum = 0.04;
+    }
+    let ghostCount = 0;
+    for (let i = 0; i < MAX_AFTERIMAGES; i++) {
+      const g = this.afterimages[i];
+      if (!g.active) continue;
+      g.age += dt;
+      if (g.age >= g.maxAge) {
+        g.active = false;
+        continue;
+      }
+      const alpha = (1 - g.age / g.maxAge) * 0.46;
+      this.ghostOffsets[ghostCount * 3] = g.x;
+      this.ghostOffsets[ghostCount * 3 + 1] = g.y;
+      this.ghostOffsets[ghostCount * 3 + 2] = g.z;
+      this.ghostScaleAge[ghostCount * 3] = g.sx;
+      this.ghostScaleAge[ghostCount * 3 + 1] = g.sy;
+      this.ghostScaleAge[ghostCount * 3 + 2] = alpha;
+      ghostCount += 1;
+    }
+    (this.afterimageMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = ghostCount;
+    this.afterimageMesh.visible = ghostCount > 0;
+    if (ghostCount > 0) {
+      this.ghostAttrOffset.needsUpdate = true;
+      this.ghostAttrScaleAge.needsUpdate = true;
+      this.afterimageMat.uniforms.uMap.value =
+        this.activeActionPose === "cleave" ? this.immortalCleaveTex : this.immortalTiers[highIdx];
+      this.afterimageMat.uniforms.uColor.value.set(player.schoolAuraHex);
+      this.afterimageMat.uniforms.uCameraRight.value.copy(camRight);
+      this.afterimageMat.uniforms.uCameraUp.value.copy(camUp);
+    }
 
     const showEvolution = tierVal > 0.02 || burst > 0.02;
     this.immortalBackHaloMesh.visible = showEvolution;
@@ -723,6 +950,9 @@ export class EntityRenderer {
       // Telegraphing lunge wolf / sword wraith flashes faint crimson warning pulse
       const displayFlash =
         m.lungeState === "telegraph" ? Math.max(m.hitFlash, 0.42 + 0.22 * Math.sin(elapsed * 22)) : m.hitFlash;
+      const animState =
+        m.lungeState === "telegraph" ? 1 : m.lungeState === "lunging" ? 2 : 0;
+      const bisectAngle = m.bisect ? m.killAngle : -10.0;
 
       this.pushBatch(
         batch,
@@ -740,7 +970,9 @@ export class EntityRenderer {
         m.deathColorR,
         m.deathColorG,
         m.deathColorB,
-        m.hitTiltX
+        m.hitTiltX,
+        animState,
+        bisectAngle
       );
 
       if (m.dissolve < 0.7 && shCount < MAX_MONSTERS) {

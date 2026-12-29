@@ -24,11 +24,14 @@ import {
 } from "../data/realmsData";
 import { clampPointToStage, getArenaRadiusAtAngle, getStageDef } from "../data/stagesData";
 import { generateVerdictPoem } from "../data/verdictPoems";
+import { DynamicLightPool } from "../render/DynamicLightPool";
 import { EntityRenderer } from "../render/EntityRenderer";
 import type { EntityTexturePack } from "../render/EntityRenderer";
 import { EnvironmentRenderer } from "../render/EnvironmentRenderer";
 import { SceneManager } from "../render/SceneManager";
 import { VfxRenderer } from "../render/VfxRenderer";
+import type { VfxTexturePack } from "../render/VfxRenderer";
+import { FloatingCombatText } from "../ui/FloatingCombatText";
 import type {
   ArtId,
   DamageSourceId,
@@ -56,7 +59,7 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
 }
 
-export interface EngineTexturePack extends EntityTexturePack {
+export interface EngineTexturePack extends EntityTexturePack, VfxTexturePack {
   pine: THREE.Texture;
   bamboo: THREE.Texture;
   swords: THREE.Texture;
@@ -80,6 +83,8 @@ export class GameEngine {
   readonly director = new RealmDirector();
 
   readonly sceneMgr: SceneManager;
+  readonly lightPool = new DynamicLightPool();
+  readonly combatText = new FloatingCombatText();
   readonly env: EnvironmentRenderer;
   readonly entities: EntityRenderer;
   readonly vfx: VfxRenderer;
@@ -136,24 +141,37 @@ export class GameEngine {
     this.onHudUpdate = callbacks.onHudUpdate;
     this.synth = new PentatonicSynth(this.save.snapshot.muted);
     this.sceneMgr = new SceneManager(canvas);
-    this.env = new EnvironmentRenderer(this.sceneMgr.scene, {
-      pine: textures.pine,
-      bamboo: textures.bamboo,
-      swords: textures.swords,
-      frost: textures.frost,
-      lava_spire: textures.lava_spire,
-      bone_banner: textures.bone_banner,
-      demon_monolith: textures.demon_monolith,
-      lotus_pavilion: textures.lotus_pavilion,
-      jade_palace: textures.jade_palace,
-      star_pillar: textures.star_pillar,
-      thunder_halberd: textures.thunder_halberd,
-      chaos_sword: textures.chaos_sword,
+    this.env = new EnvironmentRenderer(
+      this.sceneMgr.scene,
+      {
+        pine: textures.pine,
+        bamboo: textures.bamboo,
+        swords: textures.swords,
+        frost: textures.frost,
+        lava_spire: textures.lava_spire,
+        bone_banner: textures.bone_banner,
+        demon_monolith: textures.demon_monolith,
+        lotus_pavilion: textures.lotus_pavilion,
+        jade_palace: textures.jade_palace,
+        star_pillar: textures.star_pillar,
+        thunder_halberd: textures.thunder_halberd,
+        chaos_sword: textures.chaos_sword,
+      },
+      this.lightPool.positions,
+      this.lightPool.colors
+    );
+    this.entities = new EntityRenderer(
+      this.sceneMgr.scene,
+      textures,
+      this.lightPool.positions,
+      this.lightPool.colors
+    );
+    this.vfx = new VfxRenderer(this.sceneMgr.scene, {
+      ancientSword: textures.ancientSword,
+      brushSlash: textures.brushSlash,
     });
-    this.entities = new EntityRenderer(this.sceneMgr.scene, textures);
-    this.vfx = new VfxRenderer(this.sceneMgr.scene);
 
-    // Wire combat hit audio, counter-hit feedback & archer enemy shots
+    // Wire combat hit audio, counter-hit feedback, calligraphic damage popups & archer enemy shots
     this.horde.onHitFeedback = (school, isHeavy, isCounter) => {
       this.synth.registerHit(school, isHeavy || isCounter);
       if (isCounter) {
@@ -166,6 +184,10 @@ export class GameEngine {
       if (this.mode === "menu") return;
       this.recordDamageStat(source, dealt, killed);
       if (isCounter) this.counterHits += 1;
+    };
+    this.horde.onCombatPopup = (x, y, z, amount, school, isHeavy, isCounter, tag) => {
+      if (this.mode !== "playing") return;
+      this.combatText.spawn(x, y, z, amount, school, isHeavy, isCounter, false, tag);
     };
     this.horde.onEnemyShoot = (x, z, angle, speed, damage, color) => {
       this.director.shootEnemyOrb(x, z, angle, speed, damage, color);
@@ -310,6 +332,7 @@ export class GameEngine {
     };
     const onResize = () => {
       this.sceneMgr.resize(window.innerWidth, window.innerHeight);
+      this.combatText.resize(window.innerWidth, window.innerHeight);
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -405,6 +428,7 @@ export class GameEngine {
 
     this.director.reset(stageDef.id, snap.calamityLevel, relic === "jade_fortune");
     this.env.clearInkMap();
+    this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
 
     this.mode = "playing";
@@ -470,6 +494,7 @@ export class GameEngine {
     this.mode = "menu";
     this.levelUpBurstTimer = 0;
     this.player.levelUpBurst = 0;
+    this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
     this.syncPlayerForm(0, true);
     this.pushHud();
@@ -690,8 +715,8 @@ export class GameEngine {
       this.showNotice("斩旗破阵 · 剑意微涨", 1.5);
     }
 
-    if (Math.random() < 0.25) {
-      this.env.paintSplatter(payload.x, payload.z, 1.35, "rgba(22,26,28,0.28)");
+    if (Math.random() < 0.52) {
+      this.env.paintSplatter(payload.x, payload.z, 1.65, "rgba(22,26,28,0.34)");
     }
     this.arts.onMonsterKilledExtra(payload, this.player, this.horde, this.buildCombatCb());
   };
@@ -785,6 +810,18 @@ export class GameEngine {
           // Record before damageBoss because killing the boss synchronously triggers finishRun("victory")
           const actualBossDmg = Math.max(0, Math.min(t.bossHp, amount));
           const bossWillDie = t.bossHp - amount <= 0;
+          if (actualBossDmg >= 1 && this.mode === "playing") {
+            this.combatText.spawn(
+              t.bossX,
+              2.6 + (isFinalAscensionBoss(t.bossKind) ? 1.8 : 0.6),
+              t.bossZ,
+              actualBossDmg,
+              school,
+              true,
+              false,
+              true
+            );
+          }
           this.recordDamageStat(source, actualBossDmg, bossWillDie);
           this.director.damageBoss(amount, this.buildDirectorCb(), dx);
         }
@@ -1136,6 +1173,7 @@ export class GameEngine {
         this.mode === "menu",
         bossActive
       );
+      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director);
       this.entities.update(
         this.ambientElapsed,
         this.player,
@@ -1144,7 +1182,8 @@ export class GameEngine {
         this.sceneMgr.camera,
         this.sceneMgr.cameraRight,
         this.sceneMgr.cameraUp,
-        darkStormMix
+        darkStormMix,
+        this.mode === "menu"
       );
       this.vfx.update(
         this.ambientElapsed,
@@ -1155,6 +1194,7 @@ export class GameEngine {
         this.sceneMgr.cameraRight,
         this.sceneMgr.cameraUp
       );
+      this.combatText.updateAndRender(0, this.sceneMgr.camera, false);
       return;
     }
 
@@ -1172,6 +1212,7 @@ export class GameEngine {
         false,
         bossActive
       );
+      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director);
       this.entities.update(
         this.ambientElapsed,
         this.player,
@@ -1180,7 +1221,8 @@ export class GameEngine {
         this.sceneMgr.camera,
         this.sceneMgr.cameraRight,
         this.sceneMgr.cameraUp,
-        darkStormMix
+        darkStormMix,
+        false
       );
       this.vfx.update(
         this.ambientElapsed,
@@ -1191,6 +1233,7 @@ export class GameEngine {
         this.sceneMgr.cameraRight,
         this.sceneMgr.cameraUp
       );
+      this.combatText.updateAndRender(dt * 0.45, this.sceneMgr.camera, this.mode === "playing");
       return;
     }
 
@@ -1342,6 +1385,7 @@ export class GameEngine {
       false,
       bossActive
     );
+    this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director);
     this.entities.update(
       this.ambientElapsed,
       this.player,
@@ -1350,7 +1394,8 @@ export class GameEngine {
       this.sceneMgr.camera,
       this.sceneMgr.cameraRight,
       this.sceneMgr.cameraUp,
-      darkStormMix
+      darkStormMix,
+      false
     );
     this.vfx.update(
       this.ambientElapsed,
@@ -1372,6 +1417,7 @@ export class GameEngine {
       this.player.applyMaxHpBonus(this.player.maxHp + this.player.cultivation.hpPerLevel);
       this.openLevelUp(false);
     }
+    this.combatText.updateAndRender(dt, this.sceneMgr.camera, this.mode === "playing");
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.08) {
@@ -1381,6 +1427,9 @@ export class GameEngine {
   }
 
   renderFrame(): void {
+    if (this.mode !== "playing") {
+      this.combatText.updateAndRender(0, this.sceneMgr.camera, false);
+    }
     this.sceneMgr.render();
   }
 
@@ -1609,6 +1658,12 @@ export class GameEngine {
       revivesLeft: this.revivesLeft,
       totalDamageDealt: Math.round(Array.from(this.damageStats.values()).reduce((sum, row) => sum + row.damage, 0)),
       skillStatsCount: this.damageStats.size,
+      v4: {
+        dynamicLights: this.lightPool.activeCount,
+        bisectedKills: this.horde.bisectedKills,
+        combatPopups: this.combatText.totalCount,
+        playerActionPose: this.entities.currentActionPose,
+      },
     };
   }
 
@@ -1993,6 +2048,7 @@ export class GameEngine {
       this.arts.fusions.add("thunder_prison");
       this.debugSpawnHorde(100);
       this.player.state = "meditating";
+      this.player.stillTimer = 1.0;
       this.player.meditateProgress = 1.0;
       this.sceneMgr.triggerCinemaClimax(0.32, 0.85);
       // Bagua pillars linked by gilt energy ropes

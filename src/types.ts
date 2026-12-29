@@ -437,6 +437,8 @@ export interface MonsterSlot {
   lungeDirX: number;
   lungeDirZ: number;
   dissolve: number; // 0 alive, 0..1 dying
+  bisect: boolean;
+  killAngle: number;
   deathColorR: number;
   deathColorG: number;
   deathColorB: number;
@@ -798,4 +800,10 @@ export interface DebugGameState {
   cultivationTitle: string;
   rerollsLeft: number;
   revivesLeft: number;
+  v4?: {
+    dynamicLights: number;
+    bisectedKills: number;
+    combatPopups: number;
+    playerActionPose: "tier" | "meditate" | "cleave";
+  };
 }

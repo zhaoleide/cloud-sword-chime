@@ -33,9 +33,20 @@ export class HordeManager {
 
   activeCount = 0;
   totalKills = 0;
+  bisectedKills = 0;
   stageRimStyle: 0 | 1 | 2 | 3 = 0;
   onHitFeedback?: (school: SchoolId, isHeavy: boolean, isCounter: boolean) => void;
   onDamageRecorded?: (source: DamageSourceId, dealtDamage: number, killed: boolean, isCounter: boolean) => void;
+  onCombatPopup?: (
+    x: number,
+    y: number,
+    z: number,
+    amount: number,
+    school: SchoolId,
+    isHeavy: boolean,
+    isCounter: boolean,
+    tag?: string
+  ) => void;
   onEnemyShoot?: (x: number, z: number, angle: number, speed: number, damage: number, color: string) => void;
 
   private searchCursor = 0;
@@ -74,6 +85,8 @@ export class HordeManager {
         lungeDirX: 0,
         lungeDirZ: 0,
         dissolve: 0,
+        bisect: false,
+        killAngle: 0,
         deathColorR: 0.17,
         deathColorG: 0.48,
         deathColorB: 0.47,
@@ -152,6 +165,7 @@ export class HordeManager {
     this.grid.clear();
     this.activeCount = 0;
     this.totalKills = 0;
+    this.bisectedKills = 0;
     this._animClock = 0;
   }
 
@@ -190,6 +204,8 @@ export class HordeManager {
     m.lungeDirX = 0;
     m.lungeDirZ = 0;
     m.dissolve = 0;
+    m.bisect = false;
+    m.killAngle = 0;
     m.thunderMarks = 0;
     m.thunderDecay = 0;
     m.burnTimer = 0;
@@ -521,6 +537,27 @@ export class HordeManager {
 
     const dealt = Math.max(0, Math.min(m.hp, finalAmount));
     const killed = m.hp - finalAmount <= 0;
+    const isHeavyPopup =
+      isCounter || source === "unsheathe_cleave" || finalAmount >= Math.max(85, m.maxHp * 0.55);
+    const popupTag = isCounter
+      ? "破招"
+      : source === "unsheathe_cleave" && finalAmount >= 140
+        ? "惊鸿"
+        : source === "divine_thunder_edict" || source === "thunder_prison"
+          ? "雷爆"
+          : undefined;
+    if (finalAmount >= 1 && this.onCombatPopup && (triggerFlash || isHeavyPopup || dealt >= 12)) {
+      this.onCombatPopup(
+        m.x,
+        0.95 + m.scale * 0.24,
+        m.z,
+        finalAmount,
+        school,
+        isHeavyPopup,
+        isCounter,
+        popupTag
+      );
+    }
     this.onDamageRecorded?.(source, dealt, killed, isCounter);
     m.hp -= finalAmount;
 
@@ -528,6 +565,21 @@ export class HordeManager {
       const [r, g, b] = SCHOOL_RGB[school];
       m.hp = 0;
       m.dissolve = 0.01;
+      if (
+        triggerFlash &&
+        (school === "sword" ||
+          source === "unsheathe_cleave" ||
+          isCounter ||
+          finalAmount >= m.maxHp * 0.5)
+      ) {
+        m.bisect = true;
+        const sign = Math.random() < 0.5 ? 1 : -1;
+        m.killAngle = sign * (0.22 + Math.random() * 0.83);
+        this.bisectedKills += 1;
+      } else {
+        m.bisect = false;
+        m.killAngle = 0;
+      }
       m.deathColorR = r;
       m.deathColorG = g;
       m.deathColorB = b;

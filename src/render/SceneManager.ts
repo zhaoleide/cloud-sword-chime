@@ -73,7 +73,7 @@ export class SceneManager {
     this.scene.fog = new THREE.FogExp2("#DED7C6", 0.011);
 
     this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 620);
-    this.camera.position.set(0, 21.8, 32.4);
+    this.camera.position.set(0, 15.8, 23.2);
     this.camera.lookAt(this.camTarget);
 
     this.ambientLight = new THREE.AmbientLight("#EFEADF", 1.05);
@@ -92,9 +92,9 @@ export class SceneManager {
     // Selective silk bloom: threshold stays above Xuan paper ground so ONLY luminous sword/thunder/lotus cores glow
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.24,
-      0.42,
-      1.02
+      0.27,
+      0.44,
+      1.00
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -183,15 +183,15 @@ export class SceneManager {
       this.desiredTarget.set(0, 4.2, -32);
     } else if (bossActive) {
       // Frame the towering boss centered on player without drifting off-screen across the grand realm
-      this.desiredCamPos.set(playerX, 25.5, playerZ + 36.0);
-      this.desiredTarget.set(playerX, 3.2, playerZ - 7.4);
+      this.desiredCamPos.set(playerX, 25.0, playerZ + 35.5);
+      this.desiredTarget.set(playerX, 3.0, playerZ - 7.0);
     } else {
-      // Elevated 38–42° serene vista showing concentric roads, outer landmarks & misty mountains across upper third
+      // Closer commercial 2.5D action camera (~1.42x larger silhouettes) while retaining full combat radius readability
       const sink = meditating ? 0.35 + swordIntent * 0.65 : 0;
-      const offsetY = 21.8 - sink * 2.4;
-      const offsetZ = 32.4 - sink * 2.2;
+      const offsetY = 15.8 - sink * 1.8;
+      const offsetZ = 23.2 - sink * 1.6;
       this.desiredCamPos.set(playerX, offsetY, playerZ + offsetZ);
-      this.desiredTarget.set(playerX, 1.35, playerZ - 7.2);
+      this.desiredTarget.set(playerX, 1.30, playerZ - 5.2);
     }
 
     const follow = Math.min(1, dt * (meditating ? 3.2 : 5.2));
