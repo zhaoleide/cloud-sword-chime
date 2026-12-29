@@ -332,6 +332,9 @@ export class WorldPropsRenderer {
       fragmentShader: ARCH_SHADOW_FRAG,
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.archShadowInst = new THREE.InstancedMesh(shadowGeo, this.archShadowMat, MAX_ARCH_SHADOW);
     this.archShadowInst.frustumCulled = false;
@@ -355,7 +358,7 @@ export class WorldPropsRenderer {
       },
       vertexShader: ARCH_STONE_VERT,
       fragmentShader: ARCH_STONE_FRAG,
-      transparent: true,
+      transparent: false,
       depthWrite: true,
     });
     this.archStoneInst = new THREE.InstancedMesh(boxGeo, this.archStoneMat, MAX_ARCH_STONE);
@@ -392,7 +395,7 @@ export class WorldPropsRenderer {
       },
       vertexShader: ARCH_ACCENT_VERT,
       fragmentShader: ARCH_ACCENT_FRAG,
-      transparent: true,
+      transparent: false,
       depthWrite: true,
     });
     this.archAccentInst = new THREE.InstancedMesh(accentGeo, this.archAccentMat, MAX_ARCH_ACCENT);
@@ -410,7 +413,7 @@ export class WorldPropsRenderer {
       },
       vertexShader: ARCH_ROOF_VERT,
       fragmentShader: ARCH_ROOF_FRAG,
-      transparent: true,
+      transparent: false,
       depthWrite: true,
       side: THREE.DoubleSide,
     });
@@ -701,7 +704,7 @@ export class WorldPropsRenderer {
     strength = 1.0
   ): number {
     if (idx >= MAX_ARCH_SHADOW) return idx;
-    this.dummy.position.set(x, baseY + 0.045, z);
+    this.dummy.position.set(x, baseY + 0.06, z);
     this.dummy.rotation.set(0, rotY, 0);
     this.dummy.scale.set(sx, 1, sz);
     this.dummy.updateMatrix();
@@ -826,10 +829,11 @@ export class WorldPropsRenderer {
         sIdx = this.pushStone(sIdx, p.x, p.height - 0.24, p.z, p.rx * 2, 0.48, p.rz * 2, 0, deckCol, deckMat);
 
         if (horiz) {
-          // Stepped abutment piers creating open arch vaults along bridge underside
+          // Stepped abutment piers cleanly inset below bridge deck underside
           for (const ox of [-p.rx * 0.74, 0, p.rx * 0.74]) {
-            sIdx = this.pushStone(sIdx, p.x + ox, p.height * 0.24 - 0.16, p.z, 2.6, p.height + 0.24, p.rz * 1.84, 0, stoneDark, 0);
-            sIdx = this.pushStone(sIdx, p.x + ox, p.height * 0.42, p.z, 4.4, p.height * 0.36, p.rz * 1.80, 0, stoneDark, 0);
+            const pierTop = Math.max(0.1, p.height - 0.50);
+            sIdx = this.pushStone(sIdx, p.x + ox, pierTop * 0.5 - 0.16, p.z, 2.6, pierTop + 0.32, p.rz * 1.76, 0, stoneDark, 0);
+            sIdx = this.pushStone(sIdx, p.x + ox, pierTop * 0.65, p.z, 4.4, Math.max(0.2, pierTop * 0.36), p.rz * 1.72, 0, stoneDark, 0);
           }
           // Low carved balustrades + cylindrical marble/timber newel posts + hanging bridgehead lanterns
           sIdx = this.pushStone(sIdx, p.x, p.height + 0.36, p.z - p.rz + 0.4, p.rx * 1.96, 0.72, 0.56, 0, railCol, deckMat);
@@ -849,8 +853,9 @@ export class WorldPropsRenderer {
           }
         } else {
           for (const oz of [-p.rz * 0.74, 0, p.rz * 0.74]) {
-            sIdx = this.pushStone(sIdx, p.x, p.height * 0.24 - 0.16, p.z + oz, p.rx * 1.84, p.height + 0.24, 2.6, 0, stoneDark, 0);
-            sIdx = this.pushStone(sIdx, p.x, p.height * 0.42, p.z + oz, p.rx * 1.80, p.height * 0.36, 4.4, 0, stoneDark, 0);
+            const pierTop = Math.max(0.1, p.height - 0.50);
+            sIdx = this.pushStone(sIdx, p.x, pierTop * 0.5 - 0.16, p.z + oz, p.rx * 1.76, pierTop + 0.32, 2.6, 0, stoneDark, 0);
+            sIdx = this.pushStone(sIdx, p.x, pierTop * 0.65, p.z + oz, p.rx * 1.72, Math.max(0.2, pierTop * 0.36), 4.4, 0, stoneDark, 0);
           }
           sIdx = this.pushStone(sIdx, p.x - p.rx + 0.4, p.height + 0.36, p.z, 0.56, 0.72, p.rz * 1.96, 0, railCol, deckMat);
           sIdx = this.pushStone(sIdx, p.x + p.rx - 0.4, p.height + 0.36, p.z, 0.56, 0.72, p.rz * 1.96, 0, railCol, deckMat);
@@ -873,8 +878,9 @@ export class WorldPropsRenderer {
         const deckCol = stoneBase;
         shIdx = this.pushShadow(shIdx, p.x, 0, p.z, p.rx * 2.16, p.rz * 2.16, 0, 0.55);
         sIdx = this.pushStone(sIdx, p.x, p.height * 0.5 - 0.08, p.z, p.rx * 2, p.height + 0.16, p.rz * 2, 0, deckCol, deckMat);
-        aIdx = this.pushAccent(aIdx, p.x, p.height - 0.05, p.z + p.rz - 0.2, p.rx * 2.02, 0.16, 0.4, 0, trimCol, 0);
-        aIdx = this.pushAccent(aIdx, p.x, p.height - 0.05, p.z - p.rz + 0.2, p.rx * 2.02, 0.16, 0.4, 0, trimCol, 0);
+        // Non-coplanar proud moldings eliminating Z-fighting against stone deck edges
+        aIdx = this.pushAccent(aIdx, p.x, p.height + 0.05, p.z + p.rz + 0.06, p.rx * 2 + 0.24, 0.14, 0.26, 0, trimCol, 0);
+        aIdx = this.pushAccent(aIdx, p.x, p.height + 0.05, p.z - p.rz - 0.06, p.rx * 2 + 0.24, 0.14, 0.26, 0, trimCol, 0);
         const dir = p.rampDir ?? "south";
         const steps = 4;
         if (dir === "south") {
@@ -950,7 +956,7 @@ export class WorldPropsRenderer {
         }
         // Black-lacquer carved plaque (匾额) with gilt border centered above grand doorway
         sIdx = this.pushStone(sIdx, ob.x, baseH + 1.6 + h * 0.48, ob.z + d * 0.47, doorW * 0.88, 1.05, 0.34, 0, "#1C1410", 2);
-        aIdx = this.pushAccent(aIdx, ob.x, baseH + 1.6 + h * 0.48, ob.z + d * 0.49, doorW * 0.80, 0.78, 0.22, 0, "#E0B44A", 0);
+        aIdx = this.pushAccent(aIdx, ob.x, baseH + 1.6 + h * 0.48, ob.z + d * 0.47 + 0.19, doorW * 0.80, 0.78, 0.10, 0, "#E0B44A", 0);
         // Twin hanging palace lanterns flanking entrance veranda (accentType 2)
         aIdx = this.pushAccent(aIdx, ob.x - w * 0.12, baseH + 1.6 + h * 0.44, ob.z + d * 0.50, 0.72, 1.08, 0.72, 0, "#FF8A3E", 2);
         aIdx = this.pushAccent(aIdx, ob.x + w * 0.12, baseH + 1.6 + h * 0.44, ob.z + d * 0.50, 0.72, 1.08, 0.72, 0, "#FF8A3E", 2);
@@ -1218,7 +1224,7 @@ export class WorldPropsRenderer {
           sIdx = this.pushStone(sIdx, cx, baseH + ob.height + 0.25, cz, ob.archSpan + 4.4, 0.62, 2.45, rot, timberDark, 2);
           // Central carved black-lacquer plaque (匾额) with gilt frame tucked beneath eaves beam
           sIdx = this.pushStone(sIdx, cx, baseH + ob.height - 0.55, cz, 3.6, 1.10, 2.25, rot, "#1A1310", 2);
-          aIdx = this.pushAccent(aIdx, cx, baseH + ob.height - 0.55, cz, 3.2, 0.78, 2.38, rot, "#E5B94C", 0);
+          aIdx = this.pushAccent(aIdx, cx, baseH + ob.height - 0.55, cz, 3.2, 0.78, 2.48, rot, "#E5B94C", 0);
           hrIdx = this.pushHipRoof(hrIdx, cx, baseH + ob.height + 0.56, cz, ob.archSpan + 7.2, 2.75, 5.2, rot, roofCol, 0);
         }
         if (ob.hasLantern) {

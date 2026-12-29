@@ -53,7 +53,7 @@ import { DynamicLightPool } from "../render/DynamicLightPool";
 import { EntityRenderer } from "../render/EntityRenderer";
 import type { EntityTexturePack } from "../render/EntityRenderer";
 import { EnvironmentRenderer } from "../render/EnvironmentRenderer";
-import { SceneManager } from "../render/SceneManager";
+import { QUALITY_PRESET_META, SceneManager } from "../render/SceneManager";
 import { VfxRenderer } from "../render/VfxRenderer";
 import type { VfxTexturePack } from "../render/VfxRenderer";
 import { WorldPropsRenderer } from "../render/WorldPropsRenderer";
@@ -77,6 +77,7 @@ import type {
   MeridianId,
   NpcId,
   PaceMode,
+  QualityPreset,
   QuestTrackerHud,
   RealmId,
   RelicId,
@@ -198,6 +199,7 @@ export class GameEngine {
     this.onHudUpdate = callbacks.onHudUpdate;
     this.synth = new PentatonicSynth(this.save.snapshot.muted);
     this.sceneMgr = new SceneManager(canvas);
+    this.sceneMgr.setQualityPreset(this.save.snapshot.qualityPreset ?? "balanced");
     this.sceneMgr.setPitchMode(this.save.snapshot.cameraPitchMode ?? "scroll");
     this.sceneMgr.setZoom(this.save.snapshot.cameraZoom ?? 1.0);
 
@@ -693,6 +695,7 @@ export class GameEngine {
     this.env.clearInkMap();
     this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
+    this.sceneMgr.snapCamera(this.player.x, this.player.y, this.player.z);
 
     this.mode = "playing";
     this.townPanelOpen = false;
@@ -870,6 +873,7 @@ export class GameEngine {
     this.synth.setStageMode("terrace");
     this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
+    this.sceneMgr.snapCamera(this.player.x, this.player.y, this.player.z);
 
     const rpg = computeRpgPlayerStats(this.save.snapshot);
     this.player.maxHp = rpg.maxHp;
@@ -915,6 +919,23 @@ export class GameEngine {
     this.save.setCameraPitchMode(mode);
     const preset = CAMERA_PITCH_PRESETS[mode];
     this.showNotice(`视角切换 · ${preset.label} (${preset.degLabel})`, 1.9);
+    this.pushHud();
+  }
+
+  cycleQualityPreset(): QualityPreset {
+    const next = this.sceneMgr.cycleQualityPreset();
+    this.save.setQualityPreset(next);
+    const meta = QUALITY_PRESET_META[next];
+    this.showNotice(`画质切换 · ${meta.label}`, 1.9);
+    this.pushHud();
+    return next;
+  }
+
+  setQualityPreset(preset: QualityPreset): void {
+    this.sceneMgr.setQualityPreset(preset);
+    this.save.setQualityPreset(preset);
+    const meta = QUALITY_PRESET_META[preset];
+    this.showNotice(`画质切换 · ${meta.label}`, 1.9);
     this.pushHud();
   }
 
@@ -1067,6 +1088,7 @@ export class GameEngine {
     this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z) + (this.player.swordFlight ? 0.65 : 0);
     this.fullMapOpen = false;
     this.worldMap.updateRegion(this.player.x, this.player.z);
+    this.sceneMgr.snapCamera(this.player.x, this.player.y, this.player.z);
     this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.028);
     this.synth.playIntentFull();
     this.showNotice(`神行缩地 · 抵达「${label}」`, 2.2);
@@ -2957,6 +2979,8 @@ export class GameEngine {
       cameraPitchMode: curPitch,
       cameraPitchLabel: pitchPreset.label,
       cameraZoom: this.sceneMgr.zoom,
+      qualityPreset: this.sceneMgr.getQualityPreset(),
+      qualityLabel: QUALITY_PRESET_META[this.sceneMgr.getQualityPreset()].label,
       interactTarget,
       questTracker,
       activeDialogue: this.buildDialogueHud(),

@@ -23,11 +23,12 @@ export class EnvironmentRenderer {
   private readonly mountainPlanes: Array<{ mesh: THREE.Mesh; px: number; baseZ: number }> = [];
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly skyMesh: THREE.Mesh;
-  private readonly inkSize = 2048;
+  private readonly inkSize = 1024;
   private readonly inkCanvas: HTMLCanvasElement;
   private readonly inkCtx: CanvasRenderingContext2D;
   private readonly inkTex: THREE.CanvasTexture;
   private fadeTimer = 0;
+  private inkActiveTicks = 0;
 
   private readonly rainLines: THREE.LineSegments;
   private readonly rainPositions: Float32Array;
@@ -429,11 +430,13 @@ export class EnvironmentRenderer {
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    this.inkActiveTicks = 36;
     this.inkTex.needsUpdate = true;
   }
 
   clearInkMap(): void {
     this.inkCtx.clearRect(0, 0, this.inkSize, this.inkSize);
+    this.inkActiveTicks = 0;
     this.inkTex.needsUpdate = true;
   }
 
@@ -552,17 +555,24 @@ export class EnvironmentRenderer {
       mp.mesh.position.z = mp.baseZ + playerZ * 0.25;
     }
 
-    // Gradually fade ink splatter on Xuan paper to preserve quiet negative space
-    this.fadeTimer += dt;
-    if (this.fadeTimer >= 0.45) {
-      this.fadeTimer = 0;
-      const ctx = this.inkCtx;
-      ctx.save();
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.fillStyle = "rgba(0,0,0,0.035)";
-      ctx.fillRect(0, 0, this.inkSize, this.inkSize);
-      ctx.restore();
-      this.inkTex.needsUpdate = true;
+    // Gradually fade ink splatter only while active (0 CPU fills & 0 GPU uploads when idle / in Town)
+    if (this.inkActiveTicks > 0) {
+      this.fadeTimer += dt;
+      if (this.fadeTimer >= 0.45) {
+        this.fadeTimer = 0;
+        this.inkActiveTicks -= 1;
+        if (this.inkActiveTicks === 0) {
+          this.inkCtx.clearRect(0, 0, this.inkSize, this.inkSize);
+        } else {
+          const ctx = this.inkCtx;
+          ctx.save();
+          ctx.globalCompositeOperation = "destination-out";
+          ctx.fillStyle = "rgba(0,0,0,0.08)";
+          ctx.fillRect(0, 0, this.inkSize, this.inkSize);
+          ctx.restore();
+        }
+        this.inkTex.needsUpdate = true;
+      }
     }
 
     // World-locked palette: town uses warm Song-Yuan morning mist; secret realms use override themes!

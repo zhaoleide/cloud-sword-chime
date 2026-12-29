@@ -6,8 +6,19 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { CAMERA_PITCH_ORDER, CAMERA_PITCH_PRESETS } from "../data/worldContentData";
-import type { CameraPitchMode } from "../types";
+import type { CameraPitchMode, QualityPreset } from "../types";
 import { InkPostShader } from "./shaders/postShaders";
+
+export const QUALITY_PRESET_ORDER: QualityPreset[] = ["performance", "balanced", "ultra"];
+
+export const QUALITY_PRESET_META: Record<
+  QualityPreset,
+  { label: string; maxDpr: number; bloom: boolean; bloomScale: number }
+> = {
+  performance: { label: "流畅", maxDpr: 1.0, bloom: false, bloomScale: 0.5 },
+  balanced: { label: "均衡", maxDpr: 1.25, bloom: true, bloomScale: 0.5 },
+  ultra: { label: "极致", maxDpr: 1.75, bloom: true, bloomScale: 0.75 },
+};
 
 class DrawCallProbePass extends Pass {
   lastCalls = 0;
@@ -35,6 +46,10 @@ export class SceneManager {
 
   pitchMode: CameraPitchMode = "scroll";
   zoom = 1.0;
+  private qualityPreset: QualityPreset = "balanced";
+  private viewW = 1280;
+  private viewH = 720;
+  private smoothPlayerY = 0;
 
   private readonly camTarget = new THREE.Vector3(0, 0.8, -1.2);
   private readonly desiredCamPos = new THREE.Vector3(0, 26, 22);
@@ -64,11 +79,12 @@ export class SceneManager {
       canvas,
       antialias: true,
       powerPreference: "high-performance",
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
     const width = Math.max(320, window.innerWidth);
     const height = Math.max(240, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.viewW = width;
+    this.viewH = height;
     this.renderer.setSize(width, height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -77,7 +93,8 @@ export class SceneManager {
     this.scene.background = new THREE.Color("#DED7C6");
     this.scene.fog = new THREE.FogExp2("#DED7C6", 0.011);
 
-    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 2200);
+    // Tighter near/far ratio yields ~5x better Z-buffer precision across the world
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 2.5, 1650);
     this.camera.position.set(0, 15.8, 23.2);
     this.camera.lookAt(this.camTarget);
 
@@ -96,7 +113,7 @@ export class SceneManager {
 
     // Selective silk bloom: threshold stays above Xuan paper ground so ONLY luminous sword/thunder/lotus cores glow
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
+      new THREE.Vector2(Math.max(160, Math.round(width * 0.5)), Math.max(90, Math.round(height * 0.5))),
       0.27,
       0.44,
       1.00
@@ -107,6 +124,7 @@ export class SceneManager {
     this.postPass = new ShaderPass(InkPostShader);
     this.postPass.uniforms.uShockCenter.value = new THREE.Vector2(0.5, 0.5);
     this.composer.addPass(this.postPass);
+    this.applyQuality();
   }
 
   get cameraRight(): THREE.Vector3 {
@@ -144,14 +162,54 @@ export class SceneManager {
     return this.setZoom(this.zoom + delta);
   }
 
+  getQualityPreset(): QualityPreset {
+    return this.qualityPreset;
+  }
+
+  setQualityPreset(preset: QualityPreset): void {
+    this.qualityPreset = preset;
+    this.applyQuality();
+  }
+
+  cycleQualityPreset(): QualityPreset {
+    const idx = QUALITY_PRESET_ORDER.indexOf(this.qualityPreset);
+    this.qualityPreset = QUALITY_PRESET_ORDER[(idx + 1) % QUALITY_PRESET_ORDER.length];
+    this.applyQuality();
+    return this.qualityPreset;
+  }
+
+  private applyQuality(): void {
+    const cfg = QUALITY_PRESET_META[this.qualityPreset];
+    const effDpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
+    this.renderer.setPixelRatio(effDpr);
+    this.renderer.setSize(this.viewW, this.viewH, false);
+    this.composer.setPixelRatio(effDpr);
+    this.composer.setSize(this.viewW, this.viewH);
+    this.bloomPass.enabled = cfg.bloom;
+    this.bloomPass.setSize(
+      Math.max(160, Math.round(this.viewW * cfg.bloomScale)),
+      Math.max(90, Math.round(this.viewH * cfg.bloomScale))
+    );
+  }
+
+  snapCamera(playerX: number, playerY: number, playerZ: number): void {
+    this.smoothPlayerY = playerY;
+    const preset = CAMERA_PITCH_PRESETS[this.pitchMode];
+    const zScale = this.zoom;
+    this.camera.position.set(playerX, playerY + preset.offsetY * zScale, playerZ + preset.offsetZ * zScale);
+    this.camTarget.set(playerX, playerY + preset.lookY, playerZ + preset.lookZ);
+    this.desiredCamPos.copy(this.camera.position);
+    this.desiredTarget.copy(this.camTarget);
+    this.camera.lookAt(this.camTarget);
+    this.camera.updateMatrixWorld();
+  }
+
   resize(width: number, height: number): void {
-    const w = Math.max(320, width);
-    const h = Math.max(240, height);
-    this.camera.aspect = w / h;
+    this.viewW = Math.max(320, width);
+    this.viewH = Math.max(240, height);
+    this.camera.aspect = this.viewW / this.viewH;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    this.applyQuality();
   }
 
   triggerShockwave(worldX: number, worldZ: number, amp = 0.03): void {
@@ -207,6 +265,10 @@ export class SceneManager {
     const zScale = this.zoom * (swordFlight ? 1.10 : 1.0);
     let baseFov = preset.fov + (swordFlight ? 2.5 : 0);
 
+    // Smooth vertical player height so grazing stairs or platform rims never jolts the camera
+    this.smoothPlayerY += (playerY - this.smoothPlayerY) * (1 - Math.exp(-5.0 * dt));
+    const camY = this.smoothPlayerY;
+
     if (menuOrbit) {
       // Sweeping low-horizon Song-Yuan scroll vista revealing floating terrace, cliff pines, cloud sea & misty peaks
       const a = elapsed * 0.048;
@@ -215,22 +277,23 @@ export class SceneManager {
       baseFov = 46;
     } else if (isTown) {
       // Welcoming town perspective framing Paifang, NPCs & North Portal Dais clearly
-      this.desiredCamPos.set(playerX, playerY + preset.offsetY * 0.96 * zScale, playerZ + preset.offsetZ * 1.04 * zScale);
-      this.desiredTarget.set(playerX, playerY + 1.5, playerZ - 6.2);
+      this.desiredCamPos.set(playerX, camY + preset.offsetY * 0.96 * zScale, playerZ + preset.offsetZ * 1.04 * zScale);
+      this.desiredTarget.set(playerX, camY + 1.5, playerZ - 6.2);
     } else if (bossActive) {
       // Frame the towering boss centered on player without drifting off-screen across the grand realm
-      this.desiredCamPos.set(playerX, playerY + preset.bossY * zScale, playerZ + preset.bossZ * zScale);
-      this.desiredTarget.set(playerX, playerY + 2.8, playerZ - 6.6);
+      this.desiredCamPos.set(playerX, camY + preset.bossY * zScale, playerZ + preset.bossZ * zScale);
+      this.desiredTarget.set(playerX, camY + 2.8, playerZ - 6.6);
     } else {
       // Adjustable 3-tier pitch + smooth mouse wheel zoom
       const sink = meditating ? 0.35 + swordIntent * 0.65 : 0;
       const offsetY = (preset.offsetY - sink * 1.6) * zScale;
       const offsetZ = (preset.offsetZ - sink * 1.4) * zScale;
-      this.desiredCamPos.set(playerX, playerY + offsetY, playerZ + offsetZ);
-      this.desiredTarget.set(playerX, playerY + preset.lookY, playerZ + preset.lookZ);
+      this.desiredCamPos.set(playerX, camY + offsetY, playerZ + offsetZ);
+      this.desiredTarget.set(playerX, camY + preset.lookY, playerZ + preset.lookZ);
     }
 
-    const follow = Math.min(1, dt * (meditating ? 3.2 : 5.2));
+    // Frame-rate-independent exponential damping eliminates choppy camera pursuit under variable FPS
+    const follow = 1 - Math.exp(-(meditating ? 4.2 : 8.5) * dt);
     this.camera.position.lerp(this.desiredCamPos, follow);
     this.camTarget.lerp(this.desiredTarget, follow);
 

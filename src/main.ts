@@ -199,6 +199,7 @@ async function bootstrap(): Promise<void> {
       onExtract: () => engineRef?.extractRun(),
       onOpenTownTab: (tab) => engineRef?.openTownPanel(tab),
       onCycleCameraPitch: () => engineRef?.cycleCameraPitch(),
+      onCycleQualityPreset: () => engineRef?.cycleQualityPreset(),
       onInteract: () => engineRef?.interactNearest(),
       onClaimQuest: () => engineRef?.claimActiveQuest(),
       onOpenQuestTarget: () => engineRef?.goToQuestTarget(),
