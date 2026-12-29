@@ -1,6 +1,6 @@
 import type { PaceMode, RealmDefinition, RealmId } from "../types";
 
-export const ARENA_RADIUS = 140.0;
+export const ARENA_RADIUS = 420.0;
 export const STANDARD_DURATION = 900; // 15:00
 export const CONDENSED_DURATION = 450; // 07:30
 

@@ -90,6 +90,10 @@ declare global {
       toggleFullMap: (force?: boolean) => void;
       openChest: (id: string) => boolean;
       smashBreakablesInRadius: (x: number, z: number, radius: number) => number;
+      // v7.0 grand world hooks
+      setSwordFlight: (active: boolean) => boolean;
+      exploreCave: (caveId: string) => boolean;
+      teleportToRegion: (regionId: string) => boolean;
     };
   }
 }
@@ -201,6 +205,8 @@ async function bootstrap(): Promise<void> {
       onToggleFullMap: () => engineRef?.toggleFullMap(),
       onTownMapNpcClick: (id) => engineRef?.interactNpc(id),
       onTownMapPortalClick: () => engineRef?.openTownPanel("campaign"),
+      onToggleSwordFlight: () => engineRef?.toggleSwordFlight(),
+      onMapTeleport: (x, z, label) => engineRef?.teleportToMapPoint(x, z, label),
     }
   );
   const bamboo = new BambooSlipModal(
@@ -438,6 +444,10 @@ async function bootstrap(): Promise<void> {
     toggleFullMap: (force) => engine.toggleFullMap(force),
     openChest: (id) => engine.openChest(id),
     smashBreakablesInRadius: (x, z, radius) => engine.smashBreakablesInRadius(x, z, radius),
+    // v7.0 grand world hooks
+    setSwordFlight: (active) => engine.debugSetSwordFlight(active),
+    exploreCave: (caveId) => engine.debugExploreCave(caveId),
+    teleportToRegion: (regionId) => engine.debugTeleportToRegion(regionId),
   };
 }
 

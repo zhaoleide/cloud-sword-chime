@@ -894,6 +894,7 @@ export interface HudSnapshot {
   fullMapOpen?: boolean;
   currentRegionName?: string;
   mapOverlayData?: MapOverlayData;
+  swordFlight?: boolean;
 }
 
 export interface DebugGameState {
@@ -1025,6 +1026,18 @@ export interface DebugGameState {
     fullMapOpen: boolean;
     activeSecretTheme: SecretRealmId | null;
   };
+  v7?: {
+    townRadius: number;
+    swordFlight: boolean;
+    cavesTotal: number;
+    cavesExplored: number;
+    waterfallsCount: number;
+    regionsCount: number;
+    oceanEnabled: boolean;
+    buildingsCount: number;
+    layoutArchetype: ChapterLayoutArchetype;
+    chapterStructuresCount: number;
+  };
 }
 
 // ====== v6.0 Town, NPCs, Main Quest Chain, 3D Terrain, Exploration & Camera Types ======
@@ -1096,6 +1109,15 @@ export interface TownNpcDef {
   greeting: string[];
 }
 
+export type ChapterLayoutArchetype =
+  | "town_hub"
+  | "sect_sanctuary"
+  | "water_bridges"
+  | "ancient_ruins"
+  | "fortress_citadel"
+  | "frost_bastion"
+  | "celestial_court";
+
 export interface TerrainPlatform {
   id: string;
   name: string;
@@ -1105,23 +1127,68 @@ export interface TerrainPlatform {
   rz: number;
   height: number;
   rampLen: number;
+  rampDir?: "south" | "north" | "east" | "west" | "all";
+  style?: "stone" | "pier" | "cliff_terrace" | "bridge";
   accentColor?: string;
 }
 
 export interface MapObstacle {
   id: string;
-  kind: "pillar" | "wall" | "arch_post" | "crag" | "forge" | "pavilion_post";
+  kind:
+    | "pillar"
+    | "wall"
+    | "arch_post"
+    | "crag"
+    | "forge"
+    | "pavilion_post"
+    | "palace"
+    | "pagoda"
+    | "pavilion"
+    | "house"
+    | "cliff"
+    | "lighthouse"
+    | "stele"
+    | "boat"
+    | "corridor"
+    | "fortress_wall"
+    | "watchtower"
+    | "ruin";
   x: number;
   z: number;
   radius: number;
   height: number;
   width?: number;
   depth?: number;
+  rotY?: number;
   hasArch?: boolean;
   archSpan?: number;
   archRotY?: number;
   hasLantern?: boolean;
   color?: string;
+  roofColor?: string;
+}
+
+export interface MapCave {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  y: number;
+  z: number;
+  facingAngle: number;
+  color: string;
+  explored: boolean;
+  rewardKind: "treasure_hoard" | "spirit_spring" | "ancient_sword_tomb";
+}
+
+export interface MapWaterfall {
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  rotY: number;
+  color: string;
 }
 
 export interface MapRegion {
@@ -1189,7 +1256,7 @@ export interface WorldLabelItem {
 
 export interface InteractTargetHud {
   id: string;
-  kind: "npc" | "portal" | "chest" | "boss_altar";
+  kind: "npc" | "portal" | "chest" | "boss_altar" | "cave";
   label: string;
   subLabel?: string;
   color: string;
@@ -1230,11 +1297,32 @@ export interface ActiveDialogueHud {
 
 export interface MapOverlayData {
   isTown: boolean;
-  platforms: Array<{ x: number; z: number; rx: number; rz: number; name: string }>;
+  hasCoastalBay: boolean;
+  oceanColor: string;
+  platforms: Array<{ x: number; z: number; rx: number; rz: number; name: string; style?: TerrainPlatform["style"] }>;
   obstacles: Array<{ x: number; z: number; radius: number }>;
-  regions: Array<{ x: number; z: number; name: string; discovered: boolean }>;
+  landmarks: Array<{
+    kind:
+      | "palace"
+      | "pagoda"
+      | "pavilion"
+      | "lighthouse"
+      | "cliff"
+      | "corridor"
+      | "fortress_wall"
+      | "watchtower"
+      | "ruin";
+    x: number;
+    z: number;
+    radius: number;
+    width?: number;
+    depth?: number;
+  }>;
+  regions: Array<{ id: string; x: number; z: number; name: string; discovered: boolean }>;
   chests: Array<{ x: number; z: number; opened: boolean; tier: MapChest["tier"]; color: string }>;
   breakables: Array<{ x: number; z: number; broken: boolean }>;
+  caves: Array<{ id: string; name: string; x: number; z: number; color: string; explored: boolean }>;
+  waterfalls: Array<{ x: number; z: number }>;
   npcs: Array<{ id: NpcId; name: string; title: string; x: number; z: number; color: string; badge?: "!" | "?" }>;
   portal: { x: number; z: number } | null;
   bossAltar: { x: number; z: number } | null;

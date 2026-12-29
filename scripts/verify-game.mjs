@@ -142,6 +142,13 @@ async function main() {
     assert(s0.v6?.inTown === true, `Expected v6.inTown === true, got ${s0.v6?.inTown}`);
     assert(s0.v6?.activeQuestId === "q01_mortal_oath", `Expected q01_mortal_oath, got ${s0.v6?.activeQuestId}`);
     assert(s0.v6?.explorationPct === undefined, `Fog-of-war explorationPct should be removed!`);
+    assert(s0.arenaRadius === 185, `Expected town arenaRadius === 185, got ${s0.arenaRadius}`);
+    assert((s0.v6?.obstaclesCount ?? 0) >= 55, `Expected town obstaclesCount >= 55, got ${s0.v6?.obstaclesCount}`);
+    assert((s0.v6?.platformsCount ?? 0) >= 8, `Expected town platformsCount >= 8, got ${s0.v6?.platformsCount}`);
+    assert((s0.v7?.cavesTotal ?? 0) >= 1, `Expected town cavesTotal >= 1, got ${s0.v7?.cavesTotal}`);
+    assert((s0.v7?.waterfallsCount ?? 0) >= 2, `Expected town waterfallsCount >= 2, got ${s0.v7?.waterfallsCount}`);
+    assert(s0.v7?.oceanEnabled === true, `Expected oceanEnabled === true, got ${s0.v7?.oceanEnabled}`);
+    assert((s0.v7?.buildingsCount ?? 0) >= 25, `Expected town buildingsCount >= 25, got ${s0.v7?.buildingsCount}`);
     assert(s0.unlockedStagesCount === 1, `Expected only Ch.1 terrace unlocked at Lv.1, got ${s0.unlockedStagesCount}`);
     assert(s0.v5?.playerLevel === 1, `Expected playerLevel=1, got ${s0.v5?.playerLevel}`);
     assert(s0.v5?.rpgRealmName === "凡胎境", `Expected 凡胎境, got ${s0.v5?.rpgRealmName}`);
@@ -176,6 +183,30 @@ async function main() {
     const sForgePush = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     const forgeDist = Math.hypot(sForgePush.player.x - -23.5, sForgePush.player.z - -2.0);
     assert(forgeDist >= 2.2, `Expected player pushed outside forge obstacle (>=2.2u), got ${forgeDist.toFixed(2)}`);
+
+    // Verify town NE coastal pier walk-out over ocean bay
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(104, -96));
+    await page.evaluate(() => window.advanceTime?.(100));
+    const sTownPier = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    const townPierDist = Math.hypot(sTownPier.player.x, sTownPier.player.z);
+    assert((sTownPier.v6?.playerY ?? 0) >= 0.65, `Expected playerY >= 0.65 on town NE pier, got ${sTownPier.v6?.playerY}`);
+    assert(townPierDist >= 135, `Expected town NE pier walk-out radius >= 135, got ${townPierDist.toFixed(2)}`);
+
+    // Verify town secret cave exploration
+    const townCaveOk = await page.evaluate(() => window.__cloudSwordDebug.exploreCave("cave_town_grotto"));
+    await page.waitForTimeout(60);
+    const sTownCave = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(townCaveOk === true && (sTownCave.v7?.cavesExplored ?? 0) >= 1, `Expected town cave explored >= 1, got ${JSON.stringify(sTownCave.v7)}`);
+
+    // Verify sword flight toggle via KeyC
+    await page.keyboard.press("KeyC");
+    await page.waitForTimeout(60);
+    const sFlightOn = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sFlightOn.v7?.swordFlight === true, `Expected swordFlight === true after KeyC, got ${sFlightOn.v7?.swordFlight}`);
+    await page.keyboard.press("KeyC");
+    await page.waitForTimeout(60);
+    const sFlightOff = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sFlightOff.v7?.swordFlight === false, `Expected swordFlight === false after 2nd KeyC, got ${sFlightOff.v7?.swordFlight}`);
 
     // Verify Tab Full Ink World Map (and zero Fog of War copy)
     await page.keyboard.press("Tab");
@@ -307,13 +338,32 @@ async function main() {
     await page.evaluate(() => window.advanceTime?.(100));
     const sPlat = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert((sPlat.v6?.playerY ?? 0) >= 1.0, `Expected playerY >= 1.0 on North Boss Sanctum, got ${sPlat.v6?.playerY}`);
+    assert(sPlat.arenaRadius === 420, `Expected expedition arenaRadius === 420, got ${sPlat.arenaRadius}`);
+    assert((sPlat.v6?.obstaclesCount ?? 0) >= 95, `Expected expedition obstaclesCount >= 95, got ${sPlat.v6?.obstaclesCount}`);
+    assert((sPlat.v6?.platformsCount ?? 0) >= 10, `Expected expedition platformsCount >= 10, got ${sPlat.v6?.platformsCount}`);
+    assert(sPlat.v7?.cavesTotal === 3, `Expected expedition cavesTotal === 3, got ${sPlat.v7?.cavesTotal}`);
+    assert((sPlat.v6?.chestsTotal ?? 0) >= 7, `Expected expedition chestsTotal >= 7, got ${sPlat.v6?.chestsTotal}`);
+    assert((sPlat.v6?.breakablesTotal ?? 0) >= 36, `Expected expedition breakablesTotal >= 36, got ${sPlat.v6?.breakablesTotal}`);
+    assert((sPlat.v7?.regionsCount ?? 0) >= 8, `Expected expedition regionsCount >= 8, got ${sPlat.v7?.regionsCount}`);
+    assert((sPlat.v7?.waterfallsCount ?? 0) >= 2, `Expected expedition waterfallsCount >= 2, got ${sPlat.v7?.waterfallsCount}`);
+    assert((sPlat.v7?.buildingsCount ?? 0) >= 40, `Expected expedition buildingsCount >= 40, got ${sPlat.v7?.buildingsCount}`);
+    assert(sPlat.v7?.layoutArchetype === "sect_sanctuary", `Expected terrace layoutArchetype sect_sanctuary, got ${sPlat.v7?.layoutArchetype}`);
+    assert((sPlat.v7?.chapterStructuresCount ?? 0) >= 4, `Expected terrace chapterStructuresCount >= 4, got ${sPlat.v7?.chapterStructuresCount}`);
     const sExplore = await page.evaluate(() => {
       const broken = window.__cloudSwordDebug.smashBreakablesInRadius(0, -6, 22);
       const chestOk = window.__cloudSwordDebug.openChest("chest_approach_wood");
-      return { broken, chestOk };
+      const caveOk = window.__cloudSwordDebug.exploreCave("cave_nw_hoard");
+      return { broken, chestOk, caveOk };
     });
     assert(sExplore.broken >= 3, `Expected >=3 breakables smashed, got ${sExplore.broken}`);
     assert(sExplore.chestOk === true, `Expected chest_approach_wood opened`);
+    const sExpCave = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sExplore.caveOk === true && (sExpCave.v7?.cavesExplored ?? 0) >= 1, `Expected expedition cave_nw_hoard explored >= 1, got ${JSON.stringify(sExpCave.v7)}`);
+    const tpPierOk = await page.evaluate(() => window.__cloudSwordDebug.teleportToRegion("reg_ne_pier"));
+    await page.evaluate(() => window.advanceTime?.(60));
+    const sTpPier = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    const tpPierDist = Math.hypot(sTpPier.player.x, sTpPier.player.z);
+    assert(tpPierOk === true && tpPierDist > 250, `Expected teleportToRegion(reg_ne_pier) dist > 250, got ${tpPierDist.toFixed(2)}`);
 
     await page.evaluate(() => {
       window.__cloudSwordDebug.summonBoss(true);
@@ -667,7 +717,7 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, "07-terrace-dragon-horde.png") });
     await page.evaluate(() => window.__cloudSwordDebug.setDifficulty("normal"));
 
-    // ====== 5b. Expanded 10.6x Realm Map, Bounds Clamp & Ink-Wash Compass Verification ======
+    // ====== 5b. Grand 420u World Map, Bounds Clamp & Ink-Wash Compass Verification ======
     await page.evaluate(() => {
       window.__cloudSwordDebug.unlockStage("terrace");
       window.__cloudSwordDebug.start();
@@ -676,16 +726,16 @@ async function main() {
     });
     await page.evaluate(() => window.advanceTime?.(60));
     const sMap0 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sMap0.arenaRadius === 140, `Expected arenaRadius === 140, got ${sMap0.arenaRadius}`);
-    assert(sMap0.zones.length >= 5, `Expected >= 5 zones on expanded terrace, got ${sMap0.zones.length}`);
+    assert(sMap0.arenaRadius === 420, `Expected arenaRadius === 420, got ${sMap0.arenaRadius}`);
+    assert(sMap0.zones.length >= 5, `Expected >= 5 zones on grand terrace, got ${sMap0.zones.length}`);
 
-    // Verify player moves cleanly outside legacy 43u arena into the Eight Roads / Outer Ring
-    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(96, -72));
+    // Verify player moves cleanly far beyond legacy 140u arena into the outer grand world
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(220, -180));
     await page.evaluate(() => window.advanceTime?.(100));
     const sMapMid = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(
-      Math.hypot(sMapMid.player.x, sMapMid.player.z) > 43,
-      `Expected player beyond old 43u radius, got (${sMapMid.player.x}, ${sMapMid.player.z})`
+      Math.hypot(sMapMid.player.x, sMapMid.player.z) > 250,
+      `Expected player beyond 250u radius, got (${sMapMid.player.x}, ${sMapMid.player.z})`
     );
     const compassBox = await page.locator(".ink-compass-canvas").boundingBox();
     assert(compassBox && compassBox.width >= 96 && compassBox.height >= 96, `Ink compass missing or undersized: ${JSON.stringify(compassBox)}`);
@@ -724,13 +774,13 @@ async function main() {
     assert(compassTagText?.includes("终南古观"), `Expected 终南古观 in compass tag, got ${compassTagText}`);
     assert(compassTagText?.includes("奇遇"), `Expected 奇遇 marker active in compass tag, got ${compassTagText}`);
 
-    // Verify radial boundary clamp at 137.5u (ARENA_RADIUS 140 - margin 2.5)
-    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(180, 0));
+    // Verify radial boundary clamp at 417.5u (ARENA_RADIUS 420 - margin 2.5, due East unaffected by SE bay)
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(480, 0));
     await page.evaluate(() => window.advanceTime?.(40));
     const sMapClamp = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(
-      sMapClamp.player.x <= 137.6 && sMapClamp.player.x >= 137.0,
-      `Expected player clamped near 137.5, got (${sMapClamp.player.x}, ${sMapClamp.player.z})`
+      sMapClamp.player.x <= 417.6 && sMapClamp.player.x >= 417.0,
+      `Expected player clamped near 417.5, got (${sMapClamp.player.x}, ${sMapClamp.player.z})`
     );
 
     // Jump back into dragon finale with real multi-skill combat for Pause Scroll & Verdict Breakdown checks
@@ -917,8 +967,19 @@ async function main() {
       await page.evaluate(() => window.advanceTime?.(120));
       st = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
       assert(st.tribulation.bossKind === m.boss, `Map ${m.id}: expected boss ${m.boss}, got ${st.tribulation.bossKind}`);
-      verifiedMaps.push({ id: m.id, world: st.world, groundStyle: st.groundStyle, rimStyle: st.rimStyle, boss: st.tribulation.bossKind });
+      assert((st.v7?.chapterStructuresCount ?? 0) >= 4, `Map ${m.id}: expected chapterStructuresCount >= 4, got ${st.v7?.chapterStructuresCount}`);
+      verifiedMaps.push({
+        id: m.id,
+        world: st.world,
+        groundStyle: st.groundStyle,
+        rimStyle: st.rimStyle,
+        boss: st.tribulation.bossKind,
+        layoutArchetype: st.v7?.layoutArchetype,
+        chapterStructuresCount: st.v7?.chapterStructuresCount,
+      });
     }
+    const distinctArchetypes = [...new Set(verifiedMaps.map((m) => m.layoutArchetype))];
+    assert(distinctArchetypes.length >= 6, `Expected >= 6 distinct chapter layoutArchetypes, got ${JSON.stringify(distinctArchetypes)}`);
 
     // ====== 7b. v5.0 Character Form Evolution & Level-Up Ascension VFX ======
     await page.evaluate(() => {
@@ -1052,9 +1113,36 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "6.0-xianxia-town-world-quests-camera",
+      version: "7.0-massive-world-buildings-caves-cliffs-ocean",
       unlockedStagesCountInitial: s0.unlockedStagesCount,
       verifiedMaps,
+      v7GrandWorld: {
+        townRadius: s0.arenaRadius,
+        townObstacles: s0.v6?.obstaclesCount,
+        townPlatforms: s0.v6?.platformsCount,
+        townBuildings: s0.v7?.buildingsCount,
+        townCavesTotal: s0.v7?.cavesTotal,
+        townCavesExplored: sTownCave.v7?.cavesExplored,
+        townWaterfalls: s0.v7?.waterfallsCount,
+        townPierY: sTownPier.v6?.playerY,
+        townPierDist: Number(townPierDist.toFixed(1)),
+        swordFlightToggle: [sFlightOn.v7?.swordFlight, sFlightOff.v7?.swordFlight],
+        oceanEnabled: s0.v7?.oceanEnabled,
+        expeditionRadius: sPlat.arenaRadius,
+        expeditionObstacles: sPlat.v6?.obstaclesCount,
+        expeditionPlatforms: sPlat.v6?.platformsCount,
+        expeditionBuildings: sPlat.v7?.buildingsCount,
+        expeditionCavesTotal: sPlat.v7?.cavesTotal,
+        expeditionCavesExplored: sExpCave.v7?.cavesExplored,
+        expeditionWaterfalls: sPlat.v7?.waterfallsCount,
+        expeditionRegions: sPlat.v7?.regionsCount,
+        expeditionChests: sPlat.v6?.chestsTotal,
+        expeditionBreakables: sPlat.v6?.breakablesTotal,
+        expeditionLayoutArchetype: sPlat.v7?.layoutArchetype,
+        expeditionChapterStructures: sPlat.v7?.chapterStructuresCount,
+        distinctArchetypes,
+        teleportPierDist: Number(tpPierDist.toFixed(1)),
+      },
       v6World: {
         initialMode: s0.mode,
         inTown: s0.v6?.inTown,

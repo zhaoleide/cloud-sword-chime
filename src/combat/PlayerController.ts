@@ -6,6 +6,7 @@ export interface InputSnapshot {
   moveX: number;
   moveZ: number;
   dashPressed: boolean;
+  shiftHeld?: boolean;
   mouseActive: boolean;
   mouseWorldX: number;
   mouseWorldZ: number;
@@ -29,8 +30,10 @@ export class PlayerController {
   facingZ = -1;
   facingSign = 1;
   inTown = false;
+  swordFlight = false;
   obstacleResolver: ((x: number, z: number, radius: number) => { x: number; z: number }) | null = null;
   heightGetter: ((x: number, z: number) => number) | null = null;
+  platformChecker: ((x: number, z: number) => boolean) | null = null;
 
   hp = 120;
   maxHp = 120;
@@ -304,7 +307,11 @@ export class PlayerController {
       if (!this.inTown && this.swordIntent >= 0.5) {
         cleave = this.consumeIntentCleave(breathHarmonyLevel);
       }
-      const speed = (this.inTown ? 10.6 : 9.2) * this.getSpeedMultiplier(windStepLevel);
+      const isFlying = this.swordFlight || Boolean(input.shiftHeld);
+      const baseSpeed = isFlying
+        ? this.inTown ? 24.0 : 21.5
+        : this.inTown ? 10.6 : 9.2;
+      const speed = baseSpeed * this.getSpeedMultiplier(windStepLevel);
       this.vx = mx * speed;
       this.vz = mz * speed;
       this.x += this.vx * dt;
@@ -362,19 +369,21 @@ export class PlayerController {
       this.heal(this.extraRegenPerSec * dt);
     }
 
-    // Keep player outside solid obstacles and inside stage / town boundary
+    // Keep player outside solid obstacles and inside stage / town boundary (pier-aware coastal bay!)
     if (this.obstacleResolver) {
       const res = this.obstacleResolver(this.x, this.z, 0.72);
       this.x = res.x;
       this.z = res.z;
     }
     if (!this.inTown) {
-      const clamped = clampPointToStage(this.x, this.z, this.stageRimStyle, 2.5);
+      const onPier = this.platformChecker?.(this.x, this.z) ?? false;
+      const clamped = clampPointToStage(this.x, this.z, this.stageRimStyle, 2.5, true, onPier);
       this.x = clamped.x;
       this.z = clamped.z;
     }
-    const targetY = this.heightGetter ? this.heightGetter(this.x, this.z) : 0;
-    this.y += (targetY - this.y) * Math.min(1, dt * 16);
+    const hover = this.swordFlight || Boolean(input.shiftHeld) ? 0.65 : 0;
+    const targetY = (this.heightGetter ? this.heightGetter(this.x, this.z) : 0) + hover;
+    this.y += (targetY - this.y) * Math.min(1, dt * 14);
 
     return { cleave, justFilledIntent, dashedThisTick };
   }

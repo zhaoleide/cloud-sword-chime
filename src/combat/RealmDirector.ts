@@ -95,7 +95,7 @@ export class RealmDirector {
   }
 
   private clampToRealm(x: number, z: number, margin = 18): { x: number; z: number } {
-    return clampPointToStage(x, z, getStageDef(this.stageId).rimStyle, margin);
+    return clampPointToStage(x, z, getStageDef(this.stageId).rimStyle, margin, true, false);
   }
 
   private createIdleTribulation(): TribulationState {
@@ -279,67 +279,67 @@ export class RealmDirector {
     };
 
     const ring6 = [
-      { x: 9, z: -6 },
-      { x: -12, z: 7 },
-      { x: 46, z: -42 },
-      { x: -48, z: -38 },
-      { x: 52, z: 48 },
-      { x: -44, z: 54 },
+      { x: 11, z: -7 },
+      { x: -14, z: 9 },
+      { x: 128, z: -112 },
+      { x: -136, z: -102 },
+      { x: 124, z: 126 },
+      { x: -122, z: 138 },
     ];
 
     switch (this.stageId) {
       case "terrace":
-        for (const s of [{ x: 6, z: -5 }, { x: -42, z: -38 }, { x: 46, z: -42 }, { x: -48, z: 44 }, { x: 52, z: 36 }]) {
-          pushSpot("taiji_spring", s.x, s.z, 4.2, 32);
+        for (const s of [{ x: 8, z: -6 }, { x: -112, z: -96 }, { x: 122, z: -104 }, { x: -132, z: 118 }, { x: 142, z: 108 }]) {
+          pushSpot("taiji_spring", s.x, s.z, 4.4, 36);
         }
         break;
       case "bamboo": {
-        const rings = [11, 40, 48, 66, 82, 92, 102];
+        const rings = [12, 86, 128, 168, 210, 248, 282];
         for (let i = 0; i < rings.length; i++) {
           const a = (i / rings.length) * Math.PI * 2 + (i === 0 ? -0.4 : 0.25);
-          pushSpot("bamboo_vortex", Math.cos(a) * rings[i], Math.sin(a) * rings[i], 3.6, 9999, Math.cos(a + 1.2) * 2.8, Math.sin(a + 1.2) * 2.8);
+          pushSpot("bamboo_vortex", Math.cos(a) * rings[i], Math.sin(a) * rings[i], 3.8, 9999, Math.cos(a + 1.2) * 3.0, Math.sin(a + 1.2) * 3.0);
         }
         break;
       }
       case "sword_tomb":
-        for (const s of [{ x: 0, z: -12 }, { x: 38, z: -34 }, { x: -44, z: -28 }, { x: 64, z: 22 }, { x: -62, z: 36 }, { x: 18, z: -88 }, { x: -24, z: 86 }]) {
-          pushSpot("sword_stele", s.x, s.z, 4.2);
+        for (const s of [{ x: 0, z: -14 }, { x: 96, z: -88 }, { x: -108, z: -76 }, { x: 168, z: 54 }, { x: -162, z: 94 }, { x: 38, z: -176 }, { x: -46, z: 184 }]) {
+          pushSpot("sword_stele", s.x, s.z, 4.4);
         }
         break;
       case "lava_hell":
-        for (const s of ring6) pushSpot("lava_geyser", s.x, s.z, 4.6, 9999, 0, 0, "#F06424");
+        for (const s of ring6) pushSpot("lava_geyser", s.x, s.z, 4.8, 9999, 0, 0, "#F06424");
         break;
       case "blood_sea":
-        for (const s of [{ x: 0, z: -10 }, { x: 0, z: 48 }, { x: 0, z: -56 }, { x: 54, z: 0 }, { x: -54, z: 0 }, { x: 42, z: 42 }]) {
-          pushSpot("blood_fountain", s.x, s.z, 4.8, 9999, 0, 0, "#D4364A");
+        for (const s of [{ x: 0, z: -12 }, { x: 0, z: 142 }, { x: 0, z: -162 }, { x: 146, z: 0 }, { x: -146, z: 0 }, { x: 112, z: 112 }]) {
+          pushSpot("blood_fountain", s.x, s.z, 5.0, 9999, 0, 0, "#D4364A");
         }
         break;
       case "demon_abyss":
-        for (const s of ring6) pushSpot("abyss_obelisk", s.x, s.z, 4.4, 9999, 0, 0, "#9E6BFF");
+        for (const s of ring6) pushSpot("abyss_obelisk", s.x, s.z, 4.6, 9999, 0, 0, "#9E6BFF");
         break;
       case "frost_abyss":
-        for (const s of ring6) pushSpot("frost_lotus", s.x, s.z, 4.8, 30);
+        for (const s of ring6) pushSpot("frost_lotus", s.x, s.z, 5.0, 34);
         break;
       case "jade_lotus":
-        for (const s of [{ x: 0, z: -10 }, { x: 0, z: 46 }, { x: 48, z: 0 }, { x: -48, z: 0 }, { x: 38, z: -42 }, { x: -40, z: 42 }]) {
-          pushSpot("celestial_lotus", s.x, s.z, 4.6, 9999, 0, 0, "#4AD0B8");
+        for (const s of [{ x: 0, z: -12 }, { x: 0, z: 138 }, { x: 144, z: 0 }, { x: -144, z: 0 }, { x: 108, z: -116 }, { x: -112, z: 116 }]) {
+          pushSpot("celestial_lotus", s.x, s.z, 4.8, 9999, 0, 0, "#4AD0B8");
         }
         break;
       case "rosy_palace":
-        for (const s of [{ x: 8, z: -7 }, { x: -12, z: -4 }, { x: 36, z: -36 }, { x: -36, z: -36 }, { x: 36, z: 36 }, { x: -36, z: 36 }, { x: 0, z: -72 }]) {
-          pushSpot("cloud_conduit", s.x, s.z, 4.2, 9999, 0, 0, "#EAB24B");
+        for (const s of [{ x: 10, z: -8 }, { x: -14, z: -5 }, { x: 98, z: -98 }, { x: -98, z: -98 }, { x: 98, z: 98 }, { x: -98, z: 98 }, { x: 0, z: -168 }]) {
+          pushSpot("cloud_conduit", s.x, s.z, 4.4, 9999, 0, 0, "#EAB24B");
         }
         break;
       case "star_altar":
-        for (const s of [{ x: 0, z: -11 }, { x: 0, z: 52 }, { x: 0, z: -58 }, { x: 52, z: 0 }, { x: -52, z: 0 }]) {
-          pushSpot("star_nexus", s.x, s.z, 4.8, 9999, 0, 0, "#F5CA5C");
+        for (const s of [{ x: 0, z: -12 }, { x: 0, z: 156 }, { x: 0, z: -166 }, { x: 148, z: 0 }, { x: -148, z: 0 }]) {
+          pushSpot("star_nexus", s.x, s.z, 5.0, 9999, 0, 0, "#F5CA5C");
         }
         break;
       case "thunder_court":
-        for (const s of ring6) pushSpot("thunder_pillar", s.x, s.z, 4.4, 9999, 0, 0, "#BD8BFF");
+        for (const s of ring6) pushSpot("thunder_pillar", s.x, s.z, 4.6, 9999, 0, 0, "#BD8BFF");
         break;
       case "primordial_chaos":
-        for (const s of ring6) pushSpot("chaos_eye", s.x, s.z, 5.0, 9999, 0, 0, "#EBC45E");
+        for (const s of ring6) pushSpot("chaos_eye", s.x, s.z, 5.2, 9999, 0, 0, "#EBC45E");
         break;
     }
   }

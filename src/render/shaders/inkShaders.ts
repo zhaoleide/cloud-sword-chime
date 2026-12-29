@@ -55,6 +55,7 @@ uniform float uTime;
 uniform float uArenaRadius;
 uniform float uGroundStyle;
 uniform float uRimStyle;
+uniform float uHasBay;
 uniform float uCombatCalm;
 uniform vec3 uBaseColor;
 uniform vec3 uSecondaryColor;
@@ -81,6 +82,18 @@ float rimLimit(float ang, float rimStyle, float baseR) {
     return baseR * 0.905 + 11.5 * cos(ang * 4.0);
   }
   return baseR;
+}
+
+float landRimLimit(float ang, float rimStyle, float baseR, float hasBay) {
+  float r = rimLimit(ang, rimStyle, baseR);
+  if (hasBay > 0.5) {
+    float d = atan(sin(ang + 0.78), cos(ang + 0.78));
+    if (abs(d) < 0.62) {
+      float t = 0.5 + 0.5 * cos((d / 0.62) * 3.14159265);
+      r -= baseR * 0.27 * t * t;
+    }
+  }
+  return r;
 }
 
 float starLayer(vec2 uv, float scale, float seed) {
@@ -115,11 +128,18 @@ void main() {
     float ring4 = 1.0 - smoothstep(0.0, 0.44, abs(dist - 54.0));
     float ring5 = 1.0 - smoothstep(0.0, 0.56, abs(dist - 92.0));
     float ring6 = 1.0 - smoothstep(0.0, 0.62, abs(dist - 126.0));
+    float outerRings = 0.0;
+    if (uArenaRadius > 200.0) {
+      outerRings = (1.0 - smoothstep(0.0, 0.72, abs(dist - 185.0))) * 0.30
+                 + (1.0 - smoothstep(0.0, 0.85, abs(dist - 275.0))) * 0.28
+                 + (1.0 - smoothstep(0.0, 0.92, abs(dist - 365.0))) * 0.26;
+    }
     float spoke = (1.0 - smoothstep(0.0, 0.018, abs(sin(ang * 4.0)))) * (1.0 - smoothstep(22.0, 23.5, dist)) * smoothstep(8.2, 9.6, dist);
-    float compass = (ring1 * 0.28 + ring2 * 0.32 + ring3 * 0.30 + ring4 * 0.30 + ring5 * 0.38 + ring6 * 0.30 + spoke * 0.20);
+    float compass = (ring1 * 0.28 + ring2 * 0.32 + ring3 * 0.30 + ring4 * 0.30 + ring5 * 0.38 + ring6 * 0.30 + outerRings + spoke * 0.20);
     float sectorAng = mod(ang + 3.14159265 + 0.39269908, 0.78539816) - 0.39269908;
     float perpDist = abs(sin(sectorAng)) * dist;
-    float roadSpan = smoothstep(21.5, 23.0, dist) * (1.0 - smoothstep(125.0, 127.0, dist));
+    float roadEnd = max(125.0, uArenaRadius - 18.0);
+    float roadSpan = smoothstep(21.5, 23.0, dist) * (1.0 - smoothstep(roadEnd, roadEnd + 6.0, dist));
     float roadMask = (1.0 - smoothstep(1.80, 2.30, perpDist)) * roadSpan;
     float roadEdge = (1.0 - smoothstep(0.0, 0.36, abs(perpDist - 2.10))) * roadSpan;
     float stepSeam = (1.0 - smoothstep(0.0, 0.16, abs(fract(dist / 2.8) - 0.5) * 2.8)) * roadMask;
@@ -134,7 +154,7 @@ void main() {
     float radialLine = (1.0 - smoothstep(0.0, 0.018, abs(sin(ang * 12.0)))) * smoothstep(9.0, 10.0, dist) * (1.0 - smoothstep(24.0, 26.5, dist));
     float outerMoss = (fbm(p * 0.052 + vec2(11.3, -4.7)) - 0.34) * 0.30 * smoothstep(24.0, 48.0, dist) * (1.0 - roadMask * 0.65);
     float inkLines = clamp(compass + yinYangLine + radialLine * 0.065 + outerRoadInk, 0.0, 0.58);
-    float edgeWash = smoothstep(78.0, uArenaRadius, dist);
+    float edgeWash = smoothstep(uArenaRadius * 0.45, uArenaRadius, dist);
     col = mix(uBaseColor, uAccentColor, clamp(inkLines * 0.78 + edgeWash * 0.26 + max(0.0, outerMoss), 0.0, 0.88));
     col += paperGrain;
   } else if (uGroundStyle < 1.5) {
@@ -424,18 +444,25 @@ void main() {
     col = clamp(col + mix(paperBounce, darkBounce, darkFactor), vec3(0.0), vec3(0.92));
   }
 
-  // Subtle radial combat focus vignette to anchor action around the player terrace
-  float edgeFocus = smoothstep(56.0, uArenaRadius, dist) * 0.14;
+  // Subtle radial combat focus vignette to anchor action around the grand continent
+  float edgeFocus = smoothstep(uArenaRadius * 0.45, uArenaRadius, dist) * 0.14;
   col *= (1.0 - edgeFocus);
 
-  // Shaped outer terrace rim matching TS getArenaRadiusAtAngle() 1:1
-  float baseRim = rimLimit(ang, uRimStyle, uArenaRadius);
-  float rimNoise = (fbm(p * 0.075 + vec2(3.1, 7.4)) - 0.5) * (uRimStyle > 1.5 ? 2.2 : 5.8);
-  float alpha = 1.0 - smoothstep(baseRim - 4.5 + rimNoise, baseRim + 2.4 + rimNoise, dist);
+  // Shaped outer shoreline matching TS getLandRadiusAtAngle() 1:1 (including southeast coastal bay!)
+  float baseRim = landRimLimit(ang, uRimStyle, uArenaRadius, uHasBay);
+  float rimNoise = (fbm(p * 0.062 + vec2(3.1, 7.4)) - 0.5) * (uRimStyle > 1.5 ? 2.6 : 6.4);
+  float shoreR = baseRim + rimNoise;
+  float shoreBand = smoothstep(shoreR - 18.0, shoreR - 2.0, dist);
+  float surfRim = (1.0 - smoothstep(0.0, 2.2, abs(dist - (shoreR - 1.4)))) * (0.55 + 0.45 * sin(uTime * 2.2 + ang * 18.0));
+  vec3 shoreStone = mix(uBaseColor * 0.72, uAccentColor * 0.85, 0.45);
+  col = mix(col, shoreStone, shoreBand * 0.58);
+  col = mix(col, vec3(0.86, 0.90, 0.89), surfRim * 0.36);
+
+  float alpha = 1.0 - smoothstep(shoreR - 3.6, shoreR + 2.2, dist);
   if (alpha < 0.02) discard;
 
-  // Atmospheric edge mist fading seamlessly into each world's sky/cloud sea
-  col = mix(col, uFogColor, smoothstep(baseRim - 16.0, baseRim + 2.5, dist) * 0.52);
+  // Atmospheric edge mist blending into the coastal horizon
+  col = mix(col, uFogColor, smoothstep(shoreR - 28.0, shoreR + 4.0, dist) * 0.38);
   // Keep matte surfaces strictly below 1.00 Bloom threshold so only HDR skill cores glow
   col = min(col, vec3(mix(0.84, 0.94, max(allowGlow, min(1.0, lightLuma * 0.4)))));
 
@@ -452,8 +479,8 @@ ${NOISE_GLSL}
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  float billow = fbm(wp.xz * 0.032 + vec2(uTime * uDrift * 0.04, uTime * uDrift * 0.02));
-  wp.y += billow * 2.8 - 1.0;
+  float billow = fbm(wp.xz * 0.012 + vec2(uTime * uDrift * 0.03, uTime * uDrift * 0.018));
+  wp.y += billow * 4.2 - 1.4;
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -463,19 +490,22 @@ export const CLOUD_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uDrift;
 uniform float uOpacity;
+uniform float uArenaRadius;
 uniform vec3 uColorA;
 uniform vec3 uColorB;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 ${NOISE_GLSL}
 void main() {
-  vec2 q = vWorldPos.xz * 0.036 + vec2(uTime * uDrift * 0.06, -uTime * uDrift * 0.028);
+  vec2 q = vWorldPos.xz * 0.012 + vec2(uTime * uDrift * 0.04, -uTime * uDrift * 0.022);
   float n1 = fbm(q);
   float n2 = fbm(q * 1.9 + vec2(n1 * 1.4, uTime * 0.02));
   float mist = smoothstep(0.28, 0.82, n2);
   vec3 col = mix(uColorB, uColorA, mist);
-  float edgeFade = 1.0 - smoothstep(136.0, 295.0, length(vWorldPos.xz));
-  float alpha = mist * uOpacity * edgeFade;
+  float r = length(vWorldPos.xz);
+  float innerClear = smoothstep(uArenaRadius * 0.92, uArenaRadius * 1.25, r);
+  float edgeFade = 1.0 - smoothstep(640.0, 1020.0, r);
+  float alpha = mist * uOpacity * innerClear * edgeFade;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(min(col, vec3(0.79)), alpha);
 }
@@ -2541,11 +2571,14 @@ void main() {
  */
 export const ARCH_STONE_VERT = /* glsl */ `
 attribute vec3 aColorTint;
+attribute float aMatType;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
+varying float vMatType;
 void main() {
   vTint = aColorTint;
+  vMatType = aMatType;
   vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
@@ -2560,19 +2593,43 @@ uniform float uDarkMix;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vTint;
+varying float vMatType;
 ${NOISE_GLSL}
 
 void main() {
   vec3 lightDir = normalize(vec3(0.45, 0.85, 0.42));
-  float ndl = max(0.0, dot(normalize(vNormal), lightDir));
-  float grain = (fbm(vWorldPos.xz * 0.42 + vWorldPos.y * 0.35) - 0.5) * 0.14;
-  float edgeX = abs(fract(vWorldPos.x * 0.25) - 0.5);
-  float edgeZ = abs(fract(vWorldPos.z * 0.25) - 0.5);
-  float edgeY = abs(fract(vWorldPos.y * 0.5) - 0.5);
-  float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.24;
-  float baseShade = mix(0.44, 0.96, ndl) + grain - seam;
-  vec3 baseCol = vTint * baseShade;
-  vec3 fogged = mix(baseCol, uFogColor, smoothstep(62.0, 210.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.58);
+  vec3 nrm = normalize(vNormal);
+  float ndl = max(0.0, dot(nrm, lightDir));
+  vec3 baseCol = vTint;
+
+  if (vMatType > 1.5) {
+    // 2: Warm horizontal timber floorboards for coastal piers, wooden bridges & covered corridors
+    float plankSeam = smoothstep(0.44, 0.50, abs(fract(vWorldPos.x * 1.15) - 0.5)) * 0.24;
+    float boardCross = smoothstep(0.48, 0.50, abs(fract(vWorldPos.z * 0.22 + floor(vWorldPos.x * 1.15) * 0.37) - 0.5)) * 0.14;
+    float grain = (fbm(vec2(vWorldPos.x * 0.35, vWorldPos.z * 2.4)) - 0.5) * 0.14;
+    float toneVar = (hash21(vec2(floor(vWorldPos.x * 1.15), 1.3)) - 0.5) * 0.10;
+    float woodShade = mix(0.50, 0.98, ndl) + grain + toneVar - plankSeam - boardCross;
+    baseCol = vTint * woodShade;
+  } else if (vMatType > 0.5) {
+    // 1: Song-Yuan axe-cut ink rock (斧劈皴) for cliffs, crags & cave archways (no square tiles!)
+    float strata = (fbm(vec2(vWorldPos.x * 0.22 + vWorldPos.z * 0.22, vWorldPos.y * 0.08)) - 0.5) * 0.24;
+    float crackField = abs(fbm(vec2(vWorldPos.x * 0.48 - vWorldPos.z * 0.38, vWorldPos.y * 0.14)) - 0.5);
+    float fissure = (1.0 - smoothstep(0.0, 0.065, crackField)) * 0.28;
+    float mossMask = smoothstep(0.55, 0.92, nrm.y) * smoothstep(0.35, 0.72, fbm(vWorldPos.xz * 0.18));
+    float rockShade = mix(0.38, 0.94, ndl) + strata - fissure;
+    baseCol = mix(vTint * rockShade, mix(vTint, vec3(0.24, 0.36, 0.30), 0.48) * mix(0.55, 0.96, ndl), mossMask * 0.52);
+  } else {
+    // 0: Carved Song-Yuan architecture stone & plastered walls
+    float grain = (fbm(vWorldPos.xz * 0.42 + vWorldPos.y * 0.35) - 0.5) * 0.14;
+    float edgeX = abs(fract(vWorldPos.x * 0.25) - 0.5);
+    float edgeZ = abs(fract(vWorldPos.z * 0.25) - 0.5);
+    float edgeY = abs(fract(vWorldPos.y * 0.5) - 0.5);
+    float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.24;
+    float baseShade = mix(0.44, 0.96, ndl) + grain - seam;
+    baseCol = vTint * baseShade;
+  }
+
+  vec3 fogged = mix(baseCol, uFogColor, smoothstep(130.0, 480.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.54);
 
   // Foreground occlusion fade when tall pillars/arches sit directly between camera and player
   float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
@@ -2645,5 +2702,217 @@ void main() {
   col = mix(col, gold, clamp(ringOuter * 0.92 + ringMid * 0.65 + core * 0.28, 0.0, 1.0));
   float alpha = clamp((0.42 + swirl * 0.32 + ringOuter * 0.65 + core * 0.52) * discFade, 0.0, 0.94);
   gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/**
+ * v7.0 Vast Song-Yuan ocean / sea shader (沧溟海、血海、寒海、星海) with animated coastal surf foam
+ */
+export const OCEAN_VERT = /* glsl */ `
+varying vec3 vWorldPos;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const OCEAN_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uArenaRadius;
+uniform float uRimStyle;
+uniform float uHasBay;
+uniform vec3 uOceanDeep;
+uniform vec3 uOceanShallow;
+uniform vec3 uFoamColor;
+uniform vec3 uFogColor;
+uniform vec3 uPlayerPos;
+varying vec3 vWorldPos;
+${NOISE_GLSL}
+
+float oceanRimLimit(float ang, float rimStyle, float baseR) {
+  if (rimStyle > 0.5 && rimStyle < 1.5) {
+    return baseR * 0.955 + 7.5 * sin(ang * 3.0 + 0.7) + 4.5 * cos(ang * 5.0 - 0.4);
+  }
+  if (rimStyle >= 1.5 && rimStyle < 2.5) {
+    float stepA = 0.78539816;
+    float halfA = 0.39269908;
+    float sec = mod(ang + halfA, stepA) - halfA;
+    return (baseR * 0.935) / max(0.9238, cos(sec));
+  }
+  if (rimStyle >= 2.5) {
+    return baseR * 0.905 + 11.5 * cos(ang * 4.0);
+  }
+  return baseR;
+}
+
+float oceanLandRim(float ang, float rimStyle, float baseR, float hasBay) {
+  float r = oceanRimLimit(ang, rimStyle, baseR);
+  if (hasBay > 0.5) {
+    float d = atan(sin(ang + 0.78), cos(ang + 0.78));
+    if (abs(d) < 0.62) {
+      float t = 0.5 + 0.5 * cos((d / 0.62) * 3.14159265);
+      r -= baseR * 0.27 * t * t;
+    }
+  }
+  return r;
+}
+
+void main() {
+  vec2 p = vWorldPos.xz;
+  float dist = length(p);
+  float ang = atan(p.y, p.x);
+
+  float shoreR = oceanLandRim(ang, uRimStyle, uArenaRadius, uHasBay);
+  float outFromShore = dist - shoreR;
+
+  float w1 = fbm(p * 0.022 + vec2(uTime * 0.045, -uTime * 0.028));
+  float w2 = fbm(p * 0.048 - vec2(uTime * 0.032, uTime * 0.055) + vec2(w1 * 1.1));
+  float waveLines = sin(dist * 0.28 - uTime * 1.65 + w1 * 4.2) * 0.5 + 0.5;
+  float sparkle = smoothstep(0.76, 0.96, sin(p.x * 0.31 + uTime * 1.8) * cos(p.y * 0.29 - uTime * 1.3) * 0.5 + 0.5) * (0.4 + 0.6 * w2);
+
+  float shallowMask = 1.0 - smoothstep(-8.0, 62.0, outFromShore);
+  vec3 seaCol = mix(uOceanDeep, uOceanShallow, clamp(shallowMask * 0.68 + w2 * 0.28 + waveLines * 0.14, 0.0, 1.0));
+  seaCol = mix(seaCol, uFoamColor, sparkle * 0.26);
+
+  // Rolling coastal surf foam bands hugging the shoreline and southeast bay
+  float foamZone = (1.0 - smoothstep(0.0, 22.0, max(0.0, outFromShore))) * smoothstep(-10.0, 0.0, outFromShore);
+  float surfWave = smoothstep(0.42, 0.84, sin(outFromShore * 0.85 - uTime * 2.1 + w1 * 3.0) * 0.5 + 0.5);
+  float edgeFoam = (1.0 - smoothstep(0.0, 4.8, abs(outFromShore))) * (0.65 + 0.35 * w2);
+  seaCol = mix(seaCol, uFoamColor, clamp(edgeFoam * 0.82 + foamZone * surfWave * 0.56, 0.0, 0.86));
+
+  float camDist = length(p - uPlayerPos.xz);
+  float fogMix = smoothstep(220.0, 820.0, camDist) * 0.78;
+  seaCol = mix(seaCol, uFogColor, fogMix);
+  gl_FragColor = vec4(min(seaCol, vec3(0.88)), 0.96);
+}
+`;
+
+/**
+ * v7.0 Batched pitched Song-Yuan tiled roofs & distant cliff peaks with foreground occlusion fade
+ */
+export const ARCH_ROOF_VERT = /* glsl */ `
+attribute vec3 aColorTint;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec3 vTint;
+varying vec2 vUv;
+void main() {
+  vTint = aColorTint;
+  vUv = uv;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const ARCH_ROOF_FRAG = /* glsl */ `
+uniform vec3 uPlayerPos;
+uniform vec3 uFogColor;
+uniform float uDarkMix;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec3 vTint;
+varying vec2 vUv;
+${NOISE_GLSL}
+
+void main() {
+  vec3 lightDir = normalize(vec3(0.42, 0.88, 0.38));
+  float ndl = max(0.0, dot(normalize(vNormal), lightDir));
+  float tileRib = 0.84 + 0.16 * sin((vWorldPos.x + vWorldPos.z) * 4.5 + vUv.x * 16.0);
+  float eavesRim = (1.0 - smoothstep(0.0, 0.14, vUv.y)) * 0.22;
+  float ridgeHi = smoothstep(0.80, 0.99, vUv.y) * 0.20;
+  float grain = (fbm(vWorldPos.xz * 0.32 + vWorldPos.y * 0.25) - 0.5) * 0.12;
+  vec3 rimTint = mix(vTint * 1.24, vec3(0.84, 0.72, 0.38), 0.35);
+  vec3 baseCol = vTint * (mix(0.44, 0.98, ndl) * tileRib + grain) + rimTint * eavesRim + vec3(0.16, 0.14, 0.10) * ridgeHi;
+  vec3 fogged = mix(baseCol, uFogColor, smoothstep(140.0, 520.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.56);
+
+  float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
+  float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
+                 * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
+  float nearX = 1.0 - smoothstep(2.0, 5.4, abs(vWorldPos.x - uPlayerPos.x));
+  float occFade = isTall * inFrontZ * nearX;
+  float alpha = mix(1.0, 0.24, occFade);
+  float maxBright = mix(0.88, 0.76, uDarkMix);
+  gl_FragColor = vec4(min(fogged, vec3(maxBright)), alpha);
+}
+`;
+
+/**
+ * v7.0 Flowing cliffside ink-wash waterfall ribbons with base mist
+ */
+export const WATERFALL_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const WATERFALL_FRAG = /* glsl */ `
+uniform float uTime;
+uniform vec3 uWaterColor;
+varying vec2 vUv;
+${NOISE_GLSL}
+
+void main() {
+  float edgeX = smoothstep(0.0, 0.20, vUv.x) * (1.0 - smoothstep(0.80, 1.0, vUv.x));
+  float flow = fbm(vec2(vUv.x * 6.0, vUv.y * 3.5 + uTime * 2.4));
+  float streaks = smoothstep(0.28, 0.80, sin(vUv.x * 24.0 + flow * 3.6) * 0.5 + 0.5) * 0.55 + flow * 0.55;
+  float baseMist = 1.0 - smoothstep(0.0, 0.24, vUv.y);
+  float topFade = 1.0 - smoothstep(0.90, 1.0, vUv.y);
+  vec3 col = mix(uWaterColor, vec3(0.92, 0.96, 0.96), clamp(streaks * 0.65 + baseMist * 0.68, 0.0, 1.0));
+  float alpha = clamp((streaks * 0.72 + baseMist * 0.62) * edgeX * topFade, 0.0, 0.90);
+  if (alpha < 0.02) discard;
+  gl_FragColor = vec4(min(col, vec3(0.95)), alpha);
+}
+`;
+
+/**
+ * v7.0 Mystical arched cliff cave entrance portal (glowing spirit vortex before exploration, serene jade afterwards)
+ */
+export const CAVE_PORTAL_VERT = /* glsl */ `
+attribute vec3 aColorTint;
+attribute float aExplored;
+varying vec2 vUv;
+varying vec3 vTint;
+varying float vExplored;
+void main() {
+  vUv = uv;
+  vTint = aColorTint;
+  vExplored = aExplored;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const CAVE_PORTAL_FRAG = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+varying vec3 vTint;
+varying float vExplored;
+${NOISE_GLSL}
+
+void main() {
+  vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
+  // Arch silhouette: flat floor + rounded top dome
+  float domeDist = length(vec2(p.x, max(0.0, p.y - 0.48) * 1.92));
+  float inside = 1.0 - smoothstep(0.86, 0.96, max(abs(p.x), domeDist));
+  if (inside < 0.02) discard;
+
+  float r = length(vec2(p.x, (p.y - 0.48) * 1.1));
+  float ang = atan(p.y - 0.48, p.x);
+  float swirl = fbm(vec2(r * 3.8 - uTime * 0.9, ang * 2.0 + uTime * 0.7));
+  float rim = smoothstep(0.55, 0.90, max(abs(p.x), domeDist)) * inside;
+  float ring = 1.0 - smoothstep(0.0, 0.08, abs(r - (0.42 + sin(uTime * 2.2) * 0.04)));
+
+  float glowPower = mix(1.0, 0.36, clamp(vExplored, 0.0, 1.0));
+  vec3 voidCol = vec3(0.03, 0.04, 0.07);
+  vec3 portalCol = mix(voidCol, vTint, clamp((swirl * 0.65 + ring * 0.85) * glowPower, 0.0, 1.0));
+  portalCol = mix(portalCol, vec3(0.10, 0.12, 0.14), rim * 0.82);
+  float alpha = inside * clamp(0.86 + rim * 0.12, 0.0, 0.98);
+  gl_FragColor = vec4(min(portalCol, vec3(1.12)), alpha);
 }
 `;

@@ -181,6 +181,7 @@ export class VfxRenderer {
   private readonly taijiUpperMat: THREE.ShaderMaterial;
   private readonly taijiLower: THREE.Mesh;
   private readonly taijiUpper: THREE.Mesh;
+  private readonly flightSwordMesh: THREE.Mesh;
 
   private readonly orbitSwordInst: THREE.InstancedMesh;
   private readonly orbitSwordMetas: Float32Array;
@@ -328,6 +329,22 @@ export class VfxRenderer {
     this.taijiUpper.position.y = 0.24;
     this.taijiUpper.renderOrder = 5;
     scene.add(this.taijiUpper);
+
+    // 1b. Glowing riding sword beneath cultivator feet during 御剑疾行 (0 draw calls when grounded!)
+    const fsGeo = new THREE.PlaneGeometry(1.4, 4.4);
+    fsGeo.rotateX(-Math.PI / 2);
+    const fsMat = new THREE.MeshBasicMaterial({
+      map: textures.ancientSword,
+      color: new THREE.Color("#7FEAE2"),
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.flightSwordMesh = new THREE.Mesh(fsGeo, fsMat);
+    this.flightSwordMesh.visible = false;
+    this.flightSwordMesh.renderOrder = 16;
+    scene.add(this.flightSwordMesh);
 
     // 2. Twin orbit Yin-Yang silk ring (两仪旋灵阵)
     const trGeo = new THREE.PlaneGeometry(2, 2);
@@ -927,6 +944,13 @@ export class VfxRenderer {
     this.taijiUpperMat.uniforms.uStarry.value = starryMix;
     this.taijiUpperMat.uniforms.uOpacity.value = Math.max(hasStarry ? 0.65 : 0, activeMed * (hasStarry ? 0.96 : 0.78));
     this.taijiUpperMat.uniforms.uColor.value.set(hasStarry ? "#E8C354" : "#2B7A78");
+
+    // 1b. Glowing flying sword underneath cultivator feet during 御剑疾行
+    this.flightSwordMesh.visible = player.swordFlight;
+    if (player.swordFlight) {
+      this.flightSwordMesh.position.set(player.x, Math.max(0.18, player.y - 0.18 + Math.sin(elapsed * 7.0) * 0.05), player.z);
+      this.flightSwordMesh.rotation.y = Math.atan2(player.facingX, player.facingZ);
+    }
 
     // 2. Twin orbit silk ring
     const orbitLv = isTown ? 0 : arts.subArts.get("twin_orbit") ?? 0;

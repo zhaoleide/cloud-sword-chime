@@ -3232,6 +3232,7 @@ body,
   font-weight: 700;
 }
 
+.hud-flight-pill,
 .hud-pitch-pill,
 .hud-map-pill {
   padding: 5px 10px;
@@ -3246,11 +3247,18 @@ body,
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
+.hud-flight-pill:hover,
 .hud-pitch-pill:hover,
 .hud-map-pill:hover {
   background: #1f2b2e;
   color: #f4e2aa;
   border-color: #c59b27;
+}
+.hud-flight-pill.is-active {
+  background: linear-gradient(135deg, #1d5758, #2b7a78);
+  color: #fff3c4;
+  border-color: #e6bc4e;
+  box-shadow: 0 0 12px rgba(67, 188, 182, 0.48);
 }
 
 .quest-tracker-card {
@@ -3611,7 +3619,7 @@ body,
   justify-content: center;
 }
 .full-map-canvas {
-  width: min(560px, calc(100vw - 72px));
+  width: min(660px, 84vw, calc(100vh - 155px));
   height: auto;
   aspect-ratio: 1 / 1;
   border-radius: 6px;
