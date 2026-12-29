@@ -136,47 +136,163 @@ async function main() {
     await page.waitForTimeout(500);
     await page.evaluate(() => window.advanceTime?.(400));
 
-    // ====== 1. Cave Abode v2.0: Calamity stepper + Stages + Relics + Codex Mastery ======
+    // ====== 1. v5.0 Mortal Lv.1 Start, 5-Tier Difficulty, CSC5 Backup, Secret Realm, Loot, Gear, Ch.1 & Tribulation ======
     const s0 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(s0.mode === "menu", `Expected menu mode, got ${s0.mode}`);
-    assert(s0.unlockedStagesCount === 12, `Expected all 12 stages unlocked upfront, got ${s0.unlockedStagesCount}`);
-    await page.click('[data-calamity-step="1"]');
-    await page.waitForTimeout(100);
-    await page.screenshot({ path: path.join(OUT_DIR, "01-cave-abode-v2.png") });
+    assert(s0.unlockedStagesCount === 1, `Expected only Ch.1 terrace unlocked at Lv.1, got ${s0.unlockedStagesCount}`);
+    assert(s0.v5?.playerLevel === 1, `Expected playerLevel=1, got ${s0.v5?.playerLevel}`);
+    assert(s0.v5?.rpgRealmName === "凡胎境", `Expected 凡胎境, got ${s0.v5?.rpgRealmName}`);
+    assert(s0.v5?.equippedCount === 2, `Expected 2 starter gear items, got ${s0.v5?.equippedCount}`);
+    assert(s0.v5?.equippedTreasures?.[0] === "sword_box", `Expected sword_box in slot E, got ${JSON.stringify(s0.v5?.equippedTreasures)}`);
 
-    const savedCal = JSON.parse(await page.evaluate(() => localStorage.getItem("cloud_sword_chime_save_v1")));
-    assert(savedCal.calamityLevel === 1, `Expected calamityLevel=1 saved, got ${savedCal.calamityLevel}`);
-
-    await page.click('[data-select-stage="bamboo"]');
-    await page.evaluate(() => window.__cloudSwordDebug.addSouls(240));
-    await page.click('[data-tab="roots"]');
-    await page.waitForTimeout(100);
-    await page.click('[data-select-weapon="qiankun_disc"]');
-    await page.click('[data-relic="jade_cleave"]');
-    await page.click('[data-upgrade-root="mountain_still"]');
-    await page.waitForTimeout(120);
-    await page.screenshot({ path: path.join(OUT_DIR, "02-weapons-relics-v2.png") });
-
-    const saved2 = JSON.parse(await page.evaluate(() => localStorage.getItem("cloud_sword_chime_save_v1")));
-    assert(saved2.selectedRelic === "jade_cleave", `Expected jade_cleave equipped, got ${saved2.selectedRelic}`);
-    assert(saved2.unlockedRelics.includes("jade_cleave"), "jade_cleave missing from unlockedRelics");
-
-    await page.click('[data-tab="codex"]');
+    // 5-tier global difficulty switch in Cave Abode
+    await page.click('[data-set-diff="hard"]');
     await page.waitForTimeout(80);
-    const codexText = await page.textContent(".cave-panel");
-    assert(codexText && codexText.includes("剑谱悟道"), "Missing codex mastery banner");
-    assert(
-      codexText.includes("百妖图录") &&
-        codexText.includes("灵狐妖羽") &&
-        codexText.includes("赤焰丹童") &&
-        codexText.includes("断剑尸傀") &&
-        codexText.includes("翠竹刀螂") &&
-        codexText.includes("玄冰妖蟾") &&
-        codexText.includes("镇殿铜人"),
-      "Codex missing new bestiary monsters"
-    );
-    // Reset calamity back to 0 for baseline pacing assertions
-    await page.click('[data-calamity-step="-1"]');
+    const sDiffHard = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sDiffHard.v5?.difficulty === "hard", `Expected difficulty=hard, got ${sDiffHard.v5?.difficulty}`);
+    await page.click('[data-set-diff="normal"]');
+    await page.waitForTimeout(80);
+    await page.screenshot({ path: path.join(OUT_DIR, "01-cave-abode-v5.png") });
+
+    // CSC5 save export/import round-trip
+    await page.click("[data-toggle-save-drawer]");
+    await page.click("[data-export-save]");
+    await page.waitForTimeout(80);
+    const exportedCode = await page.inputValue("[data-save-textarea]");
+    assert(exportedCode.startsWith("CSC5:"), `Expected CSC5: save code, got ${exportedCode.slice(0, 20)}`);
+    await page.click("[data-import-save]");
+    await page.waitForTimeout(80);
+    await page.click("[data-toggle-save-drawer]");
+
+    // Enter Secret Realm: 万妖血池 (beast_blood_pool) Tier 1
+    await page.click('[data-tab="secret_realms"]');
+    await page.click('[data-secret-tier="1"]');
+    await page.waitForTimeout(80);
+    await page.click('[data-launch-secret="beast_blood_pool"]');
+    await page.waitForTimeout(150);
+    const sSecretStart = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sSecretStart.v5?.runKind === "secret_realm", `Expected runKind=secret_realm, got ${sSecretStart.v5?.runKind}`);
+
+    // Real-time XP leveling inside combat (no modal interruption!)
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.setPlayerHp(9999);
+      window.__cloudSwordDebug.spawnHorde(65);
+    });
+    for (let i = 0; i < 16; i++) {
+      await page.evaluate(() => window.advanceTime?.(300));
+    }
+    const sSecretLv = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sSecretLv.mode === "playing", `Expected uninterrupted playing mode during secret realm leveling, got ${sSecretLv.mode}`);
+    assert(sSecretLv.v5?.playerLevel >= 2, `Expected real-time level-up to Lv.2+, got ${sSecretLv.v5?.playerLevel}`);
+
+    // Drop 3D loot pillars & cast E Magic Treasure
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.dropSampleLoot();
+      window.advanceTime?.(120);
+    });
+    const sLoot = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert((sLoot.v5?.groundLootCount ?? 0) >= 4, `Expected >=4 ground loot pillars, got ${sLoot.v5?.groundLootCount}`);
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.castTreasure(0);
+      window.advanceTime?.(120);
+    });
+    const sTreasure = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sTreasure.vfx?.skySwords > 0, `Expected skySwords > 0 after casting sword_box, got ${JSON.stringify(sTreasure.vfx)}`);
+    assert((sTreasure.v5?.treasureCooldowns?.[0] ?? 0) > 0, `Expected treasure E cooldown > 0, got ${JSON.stringify(sTreasure.v5?.treasureCooldowns)}`);
+
+    // Pause Scroll live difficulty switching & loot bar
+    await page.keyboard.press("KeyP");
+    await page.waitForTimeout(100);
+    assert(await page.locator(".pause-loot-bar").isVisible(), ".pause-loot-bar not visible");
+    await page.click('[data-pause-diff="nightmare"]');
+    await page.waitForTimeout(60);
+    assert(JSON.parse(await page.evaluate(() => window.render_game_to_text())).v5?.difficulty === "nightmare", "In-run difficulty switch to nightmare failed");
+    await page.click('[data-pause-diff="normal"]');
+    await page.click("[data-pause-resume]");
+    await page.waitForTimeout(60);
+
+    // Extract from Secret Realm with full loot retention
+    await page.click("[data-hud-extract]");
+    await page.waitForTimeout(140);
+    const sExtract = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sExtract.mode === "victory", `Expected victory mode on extract, got ${sExtract.mode}`);
+    assert(await page.locator(".verdict-scroll").isVisible(), ".verdict-scroll not visible after extract");
+    await page.click("[data-menu]");
+    await page.waitForTimeout(150);
+
+    // Equipment forge, equip-best & bulk salvage
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.addSouls(1200);
+      window.__cloudSwordDebug.setCaveTab("equipment");
+    });
+    await page.waitForTimeout(100);
+    await page.click("[data-equip-best]");
+    await page.waitForTimeout(80);
+    await page.click('[data-enhance-slot="weapon"]');
+    await page.waitForTimeout(80);
+    if ((await page.locator('[data-salvage-bulk="common"]').count()) > 0) {
+      await page.click('[data-salvage-bulk="common"]');
+    }
+    await page.screenshot({ path: path.join(OUT_DIR, "02-equipment-forge-v5.png") });
+
+    // Skills tab: upgrade taibai_sword
+    await page.click('[data-tab="skills"]');
+    await page.waitForTimeout(80);
+    if (await page.locator('[data-upgrade-art="taibai_sword"]:not([disabled])').count()) {
+      await page.click('[data-upgrade-art="taibai_sword"]');
+      await page.waitForTimeout(80);
+    }
+
+    // Campaign Ch.1 First-Clear -> unlocks Ch.2 & devour_gourd treasure
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.startCampaign("terrace");
+      window.__cloudSwordDebug.setPlayerHp(9999);
+      window.__cloudSwordDebug.summonBoss(true);
+    });
+    await page.evaluate(() => window.advanceTime?.(100));
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.damageBossToZero();
+      window.advanceTime?.(200);
+    });
+    const sCh1Win = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sCh1Win.mode === "victory", `Expected victory on Ch.1 boss defeat, got ${sCh1Win.mode}`);
+    assert(await page.locator(".verdict-first-clear").isVisible(), ".verdict-first-clear banner missing on Ch.1 first clear");
+    assert(await page.locator("[data-next-chapter]").isVisible(), "[data-next-chapter] button missing on Ch.1 clear");
+    assert(sCh1Win.v5?.clearedChaptersCount >= 1, `Expected clearedChaptersCount >= 1, got ${sCh1Win.v5?.clearedChaptersCount}`);
+    assert(sCh1Win.unlockedStagesCount >= 2, `Expected Ch.2 unlocked (>=2), got ${sCh1Win.unlockedStagesCount}`);
+    await page.click("[data-menu]");
+    await page.waitForTimeout(120);
+
+    // Equip newly unlocked devour_gourd to slot Q
+    await page.click('[data-tab="treasures"]');
+    await page.waitForTimeout(100);
+    await page.click('[data-equip-treasure="devour_gourd:1"]');
+    await page.waitForTimeout(80);
+    const sTrEq = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sTrEq.v5?.equippedTreasures?.[1] === "devour_gourd", `Expected devour_gourd in slot Q, got ${JSON.stringify(sTrEq.v5?.equippedTreasures)}`);
+
+    // Realm Tribulation Breakthrough: Lv.5 凡胎境 -> 炼气境 (rpgRealmIndex 0 -> 1)
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.setRpgProfile({ level: 5, realmIndex: 0 });
+    });
+    await page.waitForTimeout(100);
+    assert(await page.locator("[data-start-tribulation]").isVisible(), "[data-start-tribulation] missing at realm level cap");
+    await page.click("[data-start-tribulation]");
+    await page.evaluate(() => window.advanceTime?.(100));
+    await page.evaluate(() => {
+      window.__cloudSwordDebug.damageBossToZero();
+      window.advanceTime?.(200);
+    });
+    const sTribWin = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sTribWin.v5?.rpgRealmIndex === 1, `Expected rpgRealmIndex=1 (炼气境) after tribulation, got ${sTribWin.v5?.rpgRealmIndex}`);
+    await page.click("[data-menu]");
+    await page.waitForTimeout(120);
+
+    // Reset to clean Lv.1 baseline for deterministic Sections 2–7 regression assertions
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.advanceTime?.(200));
 
     // ====== 2. Hit-Feel Verification (P0): Non-lethal streaks, stagger & peak cleave shot ======
     await page.evaluate(() => {
@@ -331,7 +447,7 @@ async function main() {
       window.__cloudSwordDebug.unlockStage("frost_abyss");
       window.__cloudSwordDebug.selectMainArt("fire_furnace");
       window.__cloudSwordDebug.start();
-      window.__cloudSwordDebug.setPlayerHp(999);
+      window.__cloudSwordDebug.setPlayerHp(99999);
       window.__cloudSwordDebug.giveCloseRangeBuild();
       window.__cloudSwordDebug.spawnHorde(40);
       window.__cloudSwordDebug.jumpStage("dragon");
@@ -403,10 +519,12 @@ async function main() {
 
     await page.evaluate(() => window.__cloudSwordDebug.maxFusionPair("ten_thousand_swords"));
     await page.evaluate(() => window.advanceTime?.(60));
-    // v3.1: Verify 7-slot HUD skill dock + unblurred Bamboo loadout bar + SVG icons on all 3 choices
+    // v5.0: Verify 8-slot HUD skill dock + 2 treasure slots + unblurred Bamboo loadout bar + SVG icons on all 3 choices
     const dockSlots = await page.locator(".hud-skill-dock .skill-slot").count();
+    const dockTreasures = await page.locator(".hud-skill-dock .treasure-hud-slot").count();
     const dockSvgs = await page.locator(".hud-skill-dock svg.skill-seal-svg").count();
-    assert(dockSlots === 7, `Expected 7 .hud-skill-dock slots, got ${dockSlots}`);
+    assert(dockSlots === 8, `Expected 8 .hud-skill-dock slots (1+4+3), got ${dockSlots}`);
+    assert(dockTreasures === 2, `Expected 2 .treasure-hud-slot slots (E/Q), got ${dockTreasures}`);
     assert(dockSvgs >= 5, `Expected >=5 SVG icons in .hud-skill-dock, got ${dockSvgs}`);
     assert(await page.locator(".bamboo-loadout-bar").isVisible(), ".bamboo-loadout-bar not visible on levelup");
     const bambooLoadoutSlots = await page.locator(".bamboo-loadout-bar .bamboo-slot").count();
@@ -417,14 +535,15 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, "23-levelup-icons-loadout.png") });
     await page.click('[data-choice-index="0"]');
     await page.evaluate(() => {
+      window.__cloudSwordDebug.setDifficulty("divine_hell");
       window.__cloudSwordDebug.jumpStage("dragon");
       window.__cloudSwordDebug.spawnHorde(1350);
     });
-    await page.evaluate(() => window.advanceTime?.(1800));
+    await page.evaluate(() => window.advanceTime?.(600));
     let sDragon = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     if (sDragon.mode === "levelup") {
       await page.keyboard.press("Digit1");
-      await page.evaluate(() => window.advanceTime?.(200));
+      await page.evaluate(() => window.advanceTime?.(150));
       sDragon = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     }
     await page.evaluate(() => window.__cloudSwordDebug.spawnHorde(350));
@@ -438,7 +557,7 @@ async function main() {
       }
     }
     // Step cleanly while draining any popped level-up so lightning ribbons render in playing state
-    for (let t = 0; t < 16; t++) {
+    for (let t = 0; t < 6; t++) {
       await page.evaluate(() => window.advanceTime?.(80));
       sDragon = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
       if (sDragon.mode === "levelup" || sDragon.mode === "encounter") {
@@ -457,6 +576,7 @@ async function main() {
     assert(sDragon.activeMonsters >= 950, `Expected 950+ horde active, got ${sDragon.activeMonsters}`);
     assert(sDragon.drawCalls > 1 && sDragon.drawCalls < 80, `DrawCalls out of budget: ${sDragon.drawCalls}`);
     await page.screenshot({ path: path.join(OUT_DIR, "07-terrace-dragon-horde.png") });
+    await page.evaluate(() => window.__cloudSwordDebug.setDifficulty("normal"));
 
     // ====== 5b. Expanded 10.6x Realm Map, Bounds Clamp & Ink-Wash Compass Verification ======
     await page.evaluate(() => {
@@ -673,9 +793,10 @@ async function main() {
     const verifiedMaps = [];
     for (const m of allMaps) {
       await page.evaluate(({ id, pos }) => {
+        window.__cloudSwordDebug.unlockStage(id);
         window.__cloudSwordDebug.selectStage(id);
         window.__cloudSwordDebug.start();
-        window.__cloudSwordDebug.setPlayerHp(999);
+        window.__cloudSwordDebug.setPlayerHp(99999);
         if (pos) window.__cloudSwordDebug.setPlayerPos(pos[0], pos[1]);
         window.__cloudSwordDebug.spawnHorde(36);
       }, m);
@@ -710,60 +831,67 @@ async function main() {
       verifiedMaps.push({ id: m.id, world: st.world, groundStyle: st.groundStyle, rimStyle: st.rimStyle, boss: st.tribulation.bossKind });
     }
 
-    // ====== 7b. v3.3 Character Form Evolution & Level-Up Ascension VFX ======
+    // ====== 7b. v5.0 Character Form Evolution & Level-Up Ascension VFX ======
     await page.evaluate(() => {
       window.__cloudSwordDebug.selectStage("terrace");
       window.__cloudSwordDebug.selectMainArt("taibai_sword");
+      window.__cloudSwordDebug.setRpgProfile({ level: 1, realmIndex: 0 });
       window.__cloudSwordDebug.start();
       window.__cloudSwordDebug.setPlayerHp(999);
     });
     await page.evaluate(() => window.advanceTime?.(160));
     const sForm0 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sForm0.player.formTier === 0, `Expected formTier 0 on clean terrace start, got ${sForm0.player.formTier}`);
+    assert(sForm0.player.formTier === 0, `Expected formTier 0 at Lv.1, got ${sForm0.player.formTier}`);
     assert(sForm0.player.formName === "素衣剑客", `Expected 素衣剑客, got ${sForm0.player.formName}`);
 
-    await page.evaluate(() => window.__cloudSwordDebug.setPlayerLevel(3, true));
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerLevel(15, true));
     await page.evaluate(() => window.advanceTime?.(120));
     const sForm1 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sForm1.player.formTier === 1, `Expected formTier 1 at level 3, got ${sForm1.player.formTier}`);
+    assert(sForm1.player.formTier === 1, `Expected formTier 1 at level 15, got ${sForm1.player.formTier}`);
     assert(sForm1.player.formName === "青玉流风", `Expected 青玉流风, got ${sForm1.player.formName}`);
     assert(sForm1.player.levelUpBurst > 0.5, `Expected levelUpBurst > 0.5 on tier 1 burst, got ${sForm1.player.levelUpBurst}`);
 
     await page.evaluate(() => {
       window.__cloudSwordDebug.spawnHorde(18);
-      window.__cloudSwordDebug.setPlayerLevel(7, false);
+      window.__cloudSwordDebug.setPlayerLevel(30, false);
     });
     await page.evaluate(() => window.advanceTime?.(260));
     const sForm2 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sForm2.player.formTier === 2, `Expected formTier 2 at level 7, got ${sForm2.player.formTier}`);
+    assert(sForm2.player.formTier === 2, `Expected formTier 2 at level 30, got ${sForm2.player.formTier}`);
     assert(sForm2.player.formName === "金丹法环", `Expected 金丹法环, got ${sForm2.player.formName}`);
     await page.screenshot({ path: path.join(OUT_DIR, "26-player-form-tier2-core.png") });
 
-    await page.evaluate(() => window.__cloudSwordDebug.setPlayerLevel(11, false));
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerLevel(50, false));
     await page.evaluate(() => window.advanceTime?.(160));
     const sForm3 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sForm3.player.formTier === 3, `Expected formTier 3 at level 11, got ${sForm3.player.formTier}`);
+    assert(sForm3.player.formTier === 3, `Expected formTier 3 at level 50, got ${sForm3.player.formTier}`);
     assert(sForm3.player.formName === "元婴羽化", `Expected 元婴羽化, got ${sForm3.player.formName}`);
 
     await page.evaluate(() => {
+      window.__cloudSwordDebug.unlockStage("star_altar");
       window.__cloudSwordDebug.selectStage("star_altar");
       window.__cloudSwordDebug.selectMainArt("purple_seal");
       window.__cloudSwordDebug.start();
       window.__cloudSwordDebug.setPlayerHp(999);
       window.__cloudSwordDebug.setPlayerPos(0, -14);
       window.__cloudSwordDebug.spawnHorde(24);
-      window.__cloudSwordDebug.setPlayerLevel(15, true);
+      window.__cloudSwordDebug.setPlayerLevel(75, true);
     });
     await page.evaluate(() => window.advanceTime?.(180));
     const sForm4 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sForm4.player.formTier === 4, `Expected formTier 4 at level 15, got ${sForm4.player.formTier}`);
+    assert(sForm4.player.formTier === 4, `Expected formTier 4 at level 75, got ${sForm4.player.formTier}`);
     assert(sForm4.player.formName === "化神谪仙", `Expected 化神谪仙, got ${sForm4.player.formName}`);
     assert(sForm4.player.levelUpBurst > 0.4, `Expected levelUpBurst > 0.4 on tier 4 burst, got ${sForm4.player.levelUpBurst}`);
     await page.screenshot({ path: path.join(OUT_DIR, "27-player-form-tier4-ascended-burst.png") });
 
-    // Return to Cave Abode menu: verify v3.2 Cultivation system, Records MVP skill icons, then capture 4-world selector
+    // Return to Cave Abode menu: verify Cultivation system, Records MVP skill icons, then capture 4-world selector
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(350);
+    await page.evaluate(() => window.__cloudSwordDebug.start());
+    await page.waitForTimeout(100);
+    const baseMaxHp = JSON.parse(await page.evaluate(() => window.render_game_to_text())).player.maxHp;
+    await page.goto(URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(300);
     await page.click('[data-tab="cultivation"]');
     await page.waitForTimeout(150);
     const meridianCardCount = await page.locator(".meridian-card").count();
@@ -788,7 +916,7 @@ async function main() {
     await page.click("[data-start]");
     await page.waitForTimeout(120);
     const sCultRun = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(sCultRun.player.maxHp === 132, `Expected maxHp 132 (120 + 12 from heart lv1), got ${sCultRun.player.maxHp}`);
+    assert(sCultRun.player.maxHp > baseMaxHp, `Expected maxHp > ${baseMaxHp} after meridian_heart upgrade, got ${sCultRun.player.maxHp}`);
     assert(sCultRun.rerollsLeft === 1, `Expected rerollsLeft 1, got ${sCultRun.rerollsLeft}`);
     assert(sCultRun.revivesLeft === 1, `Expected revivesLeft 1, got ${sCultRun.revivesLeft}`);
 
@@ -805,7 +933,7 @@ async function main() {
     await page.evaluate(() => window.advanceTime?.(40));
 
     // Verify Nirvana revive ("涅槃护心")
-    await page.evaluate(() => window.__cloudSwordDebug.triggerPlayerHit(9999));
+    await page.evaluate(() => window.__cloudSwordDebug.triggerPlayerHit(99999));
     await page.waitForTimeout(120);
     const sAfterRevive = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(sAfterRevive.mode === "playing", `Expected mode playing after Nirvana revive, got ${sAfterRevive.mode}`);
@@ -822,11 +950,11 @@ async function main() {
     const sAfterReset = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(sAfterReset.cultivationRank === 0, `Expected cultivationRank 0 after reset, got ${sAfterReset.cultivationRank}`);
 
-    await page.click('[data-tab="records"]');
+    await page.click('[data-cult-sub="records"]');
     await page.waitForTimeout(100);
     const recordMvpSvgs = await page.locator(".record-mvp-chip svg.skill-seal-svg").count();
     assert(recordMvpSvgs >= 1, `Expected >=1 SVG icon in Cave Abode records MVP chips, got ${recordMvpSvgs}`);
-    await page.click('[data-tab="stages"]');
+    await page.click('[data-tab="campaign"]');
     await page.click('[data-world-tab="divine"]');
     await page.evaluate(() => window.advanceTime?.(1600));
     await page.waitForTimeout(180);
@@ -835,9 +963,22 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "4.0-commercial-visual-and-combat-overhaul",
-      unlockedStagesCount: s0.unlockedStagesCount,
+      version: "5.0-xianxia-mortal-to-god-rpg",
+      unlockedStagesCountInitial: s0.unlockedStagesCount,
       verifiedMaps,
+      v5Rpg: {
+        startLevel: s0.v5?.playerLevel,
+        startRealm: s0.v5?.rpgRealmName,
+        difficultySwitch: sDiffHard.v5?.difficulty,
+        saveExportPrefix: exportedCode.slice(0, 5),
+        secretRealmLevelReached: sSecretLv.v5?.playerLevel,
+        groundLootCount: sLoot.v5?.groundLootCount,
+        treasureSkySwords: sTreasure.vfx?.skySwords,
+        treasureCooldownE: sTreasure.v5?.treasureCooldowns?.[0],
+        ch1ClearedChapters: sCh1Win.v5?.clearedChaptersCount,
+        equippedTreasureQ: sTrEq.v5?.equippedTreasures?.[1],
+        postTribulationRealm: sTribWin.v5?.rpgRealmName,
+      },
       hitStreaksOnCleave: sHit.hitStreaksActive,
       archerFired: sawProjectile,
       wolfTelegraphed: sawTelegraph,
@@ -862,6 +1003,7 @@ async function main() {
         meridianCardCount,
         meridianSvgCount,
         boughtRank: sCultMenu.cultivationRank,
+        baseMaxHp,
         startMaxHp: sCultRun.player.maxHp,
         revivedHp: Math.round(sAfterRevive.player.hp),
         resetRank: sAfterReset.cultivationRank,

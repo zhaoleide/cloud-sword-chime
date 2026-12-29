@@ -2493,3 +2493,44 @@ void main() {
   gl_FragColor = vec4(min(col, vec3(1.24)), alpha);
 }
 `;
+
+/**
+ * 3D Battlefield Loot Pillar Beacon (1 InstancedMesh draw call for all active drops).
+ * aLootMeta: x = rarityRank (0..5), y = age, z = seed, w = heightScale
+ */
+export const LOOT_PILLAR_VERT = /* glsl */ `
+attribute vec4 aLootMeta;
+attribute vec3 aTint;
+varying vec2 vUv;
+varying vec4 vMeta;
+varying vec3 vTint;
+void main() {
+  vUv = uv;
+  vMeta = aLootMeta;
+  vTint = aTint;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const LOOT_PILLAR_FRAG = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+varying vec4 vMeta;
+varying vec3 vTint;
+void main() {
+  float rank = vMeta.x;
+  float seed = vMeta.z;
+  float pulse = 0.84 + 0.16 * sin(uTime * 5.2 + seed);
+  float bottomGlow = (1.0 - smoothstep(0.0, 0.22, vUv.y));
+  float vFade = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.18, 1.0, vUv.y));
+  float edge = 0.45 + 0.55 * sin(vUv.x * 6.28318 * 2.0 + uTime * 2.4 + seed);
+  float highTier = smoothstep(2.5, 5.0, rank);
+  float intensity = mix(0.68, 1.18, highTier) * pulse;
+  vec3 core = mix(vTint, vec3(1.16, 1.08, 0.82), clamp(bottomGlow * 0.72 + highTier * 0.28, 0.0, 1.0));
+  float alpha = clamp((vFade * (0.44 + 0.36 * edge) + bottomGlow * 0.65) * mix(0.62, 0.94, highTier), 0.0, 0.94);
+  if (alpha < 0.02) discard;
+  gl_FragColor = vec4(min(core * intensity, vec3(1.20)), alpha);
+}
+`;
+

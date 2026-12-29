@@ -5,11 +5,13 @@ import {
   MAX_SKY_SWORDS,
   type DivineArtsSystem,
 } from "../combat/DivineArtsSystem";
+import { MAX_GROUND_LOOT } from "../combat/LootAndTreasureSystem";
 import { MAX_HIT_STREAKS, MAX_MONSTERS, MAX_PARTICLES } from "../combat/HordeManager";
 import type { HordeManager } from "../combat/HordeManager";
 import type { PlayerController } from "../combat/PlayerController";
 import type { RealmDirector } from "../combat/RealmDirector";
-import type { HazardCircle, StageZone } from "../types";
+import { EQUIP_RARITY_META, rarityRank } from "../data/rpgData";
+import type { GroundLootSlot, HazardCircle, StageZone } from "../types";
 import {
   ANCIENT_SWORD_FRAG,
   ANCIENT_SWORD_VERT,
@@ -21,6 +23,8 @@ import {
   HAZARD_FRAG,
   HIT_STREAK_FRAG,
   HIT_STREAK_VERT,
+  LOOT_PILLAR_FRAG,
+  LOOT_PILLAR_VERT,
   LOTUS_BLOOM_FRAG,
   LOTUS_BLOOM_VERT,
   LUNGE_LINE_FRAG,
@@ -49,7 +53,7 @@ const MAX_BLOOM_INST = MAX_BLOOM_LOTUS + 8;
 const MAX_MONSTER_TAGS = 160;
 const MAX_ARRAY_LINKS = 48;
 const MAX_BOLTS = 28;
-const MAX_ORBIT_SWORDS = 6;
+const MAX_ORBIT_SWORDS = 8;
 const RIBBON_SEGS = 17;
 
 function zoneMotif(kind: StageZone["kind"]): number {
@@ -238,6 +242,12 @@ export class VfxRenderer {
   private readonly tagTintAttr: THREE.InstancedBufferAttribute;
 
   private readonly arrayLinkMesh: THREE.InstancedMesh;
+  private readonly lootPillarMesh: THREE.InstancedMesh;
+  private readonly lootPillarMat: THREE.ShaderMaterial;
+  private readonly lootMetas: Float32Array;
+  private readonly lootTints: Float32Array;
+  private readonly lootMetaAttr: THREE.InstancedBufferAttribute;
+  private readonly lootTintAttr: THREE.InstancedBufferAttribute;
   private readonly arrayLinkMat: THREE.ShaderMaterial;
   private readonly linkMetas: Float32Array;
   private readonly linkTints: Float32Array;
@@ -770,6 +780,29 @@ export class VfxRenderer {
     this.hitStreakMesh.renderOrder = 29;
     this.hitStreakMesh.setColorAt(0, new THREE.Color("#E8DFC8"));
     scene.add(this.hitStreakMesh);
+
+    // 17. Instanced 3D rarity loot pillar beacons (0 draw calls when empty, 1 draw call when loot active)
+    const lootGeo = new THREE.CylinderGeometry(0.16, 0.56, 1.0, 10, 1, true);
+    lootGeo.translate(0, 0.5, 0);
+    this.lootMetas = new Float32Array(MAX_GROUND_LOOT * 4);
+    this.lootTints = new Float32Array(MAX_GROUND_LOOT * 3);
+    this.lootMetaAttr = new THREE.InstancedBufferAttribute(this.lootMetas, 4);
+    this.lootTintAttr = new THREE.InstancedBufferAttribute(this.lootTints, 3);
+    lootGeo.setAttribute("aLootMeta", this.lootMetaAttr);
+    lootGeo.setAttribute("aTint", this.lootTintAttr);
+    this.lootPillarMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: LOOT_PILLAR_VERT,
+      fragmentShader: LOOT_PILLAR_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.lootPillarMesh = new THREE.InstancedMesh(lootGeo, this.lootPillarMat, MAX_GROUND_LOOT);
+    this.lootPillarMesh.frustumCulled = false;
+    this.lootPillarMesh.visible = false;
+    this.lootPillarMesh.renderOrder = 21;
+    scene.add(this.lootPillarMesh);
   }
 
   getActiveVfxCounts() {
@@ -846,8 +879,10 @@ export class VfxRenderer {
     director: RealmDirector,
     horde: HordeManager,
     camRight: THREE.Vector3,
-    camUp: THREE.Vector3
+    camUp: THREE.Vector3,
+    groundLoot?: GroundLootSlot[]
   ): void {
+    this.lootPillarMat.uniforms.uTime.value = elapsed;
     this.particleMat.uniforms.uCameraRight.value.copy(camRight);
     this.particleMat.uniforms.uCameraUp.value.copy(camUp);
     this.enemyProjMat.uniforms.uCameraRight.value.copy(camRight);
@@ -1629,5 +1664,39 @@ export class VfxRenderer {
     this.lastBloomLotuses = blCount;
     this.lastMonsterTags = tagCount;
     this.lastArrayLinks = linkCount;
+
+    // 17. Instanced 3D rarity loot pillar beacons
+    let lc = 0;
+    if (groundLoot) {
+      for (let i = 0; i < groundLoot.length && lc < MAX_GROUND_LOOT; i++) {
+        const l = groundLoot[i];
+        if (!l.active) continue;
+        const meta = EQUIP_RARITY_META[l.rarity];
+        const rIdx = rarityRank(l.rarity);
+        const h = meta.pillarHeight * (l.kind === "treasure" ? 1.2 : l.kind === "tome" ? 1.08 : 1.0);
+        const w = 0.72 + rIdx * 0.14;
+        this.partDummy.position.set(l.x, 0.08, l.z);
+        this.partDummy.rotation.set(0, elapsed * 0.8 + i, 0);
+        this.partDummy.scale.set(w, h, w);
+        this.partDummy.updateMatrix();
+        this.lootPillarMesh.setMatrixAt(lc, this.partDummy.matrix);
+        this.lootMetas[lc * 4] = rIdx;
+        this.lootMetas[lc * 4 + 1] = l.age;
+        this.lootMetas[lc * 4 + 2] = i * 1.9;
+        this.lootMetas[lc * 4 + 3] = h;
+        this.partCol.set(l.colorHex);
+        this.lootTints[lc * 3] = this.partCol.r;
+        this.lootTints[lc * 3 + 1] = this.partCol.g;
+        this.lootTints[lc * 3 + 2] = this.partCol.b;
+        lc += 1;
+      }
+    }
+    this.lootPillarMesh.count = lc;
+    this.lootPillarMesh.visible = lc > 0;
+    if (lc > 0) {
+      this.lootPillarMesh.instanceMatrix.needsUpdate = true;
+      this.lootMetaAttr.needsUpdate = true;
+      this.lootTintAttr.needsUpdate = true;
+    }
   }
 }

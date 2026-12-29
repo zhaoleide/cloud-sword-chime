@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { DivineArtsSystem } from "../combat/DivineArtsSystem";
 import type { PlayerController } from "../combat/PlayerController";
 import type { RealmDirector } from "../combat/RealmDirector";
+import type { GroundLootSlot } from "../types";
 
 export const MAX_DYNAMIC_LIGHTS = 12;
 
@@ -44,7 +45,8 @@ export class DynamicLightPool {
     elapsed: number,
     player: PlayerController,
     arts: DivineArtsSystem,
-    director: RealmDirector
+    director: RealmDirector,
+    groundLoot?: GroundLootSlot[]
   ): void {
     this.activeCount = 0;
 
@@ -109,7 +111,7 @@ export class DynamicLightPool {
       mets += 1;
     }
 
-    // 5. Fill remaining slots with blooming lotuses, sky swords, hazards, active boss, projectiles
+    // 5. Fill remaining slots with blooming lotuses, sky swords, hazards, active boss, projectiles, high-tier loot
     for (let i = 0; i < arts.bloomLotuses.length && this.activeCount < MAX_DYNAMIC_LIGHTS; i++) {
       const bl = arts.bloomLotuses[i];
       if (!bl.active) continue;
@@ -150,6 +152,17 @@ export class DynamicLightPool {
     if (director.tribulation.active && director.tribulation.bossKind !== "none" && this.activeCount < MAX_DYNAMIC_LIGHTS) {
       const t = director.tribulation;
       this.push(t.bossX, 2.2, t.bossZ, 12.0, 0.92, 0.62, 0.42);
+    }
+
+    if (groundLoot) {
+      for (let i = 0; i < groundLoot.length && this.activeCount < MAX_DYNAMIC_LIGHTS; i++) {
+        const l = groundLoot[i];
+        if (!l.active) continue;
+        if (l.rarity === "epic" || l.rarity === "immortal" || l.rarity === "divine") {
+          const pulse = 0.8 + 0.2 * Math.sin(elapsed * 5 + i * 1.4);
+          this.pushHex(l.x, 1.0, l.z, l.rarity === "divine" ? 7.2 : 5.4, l.colorHex, 0.88 * pulse);
+        }
+      }
     }
 
     for (let i = 0; i < arts.projectiles.length && this.activeCount < MAX_DYNAMIC_LIGHTS; i++) {

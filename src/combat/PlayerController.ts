@@ -54,6 +54,12 @@ export class PlayerController {
   onCrossCauseway = false;
 
   cleaveFlashTimer = 0;
+  armorMitigation = 0;
+  extraRegenPerSec = 0;
+  extraMoveSpeedBonus = 0;
+  extraMagnetMult = 1;
+  extraIntentBonus = 0;
+  treasureInvuln = false;
 
   root: RootId = "sword_mind";
   rootLevel = 1;
@@ -111,6 +117,7 @@ export class PlayerController {
     this.chaosLawBonus = false;
     this.onCrossCauseway = false;
     this.cleaveFlashTimer = 0;
+    this.treasureInvuln = false;
 
     this.damageTakenTotal = 0;
     this.healedTotal = 0;
@@ -139,7 +146,8 @@ export class PlayerController {
       vortexBuff +
       this.stageSpeedBonus +
       causeway +
-      this.cultivation.moveSpeedBonus
+      this.cultivation.moveSpeedBonus +
+      this.extraMoveSpeedBonus
     );
   }
 
@@ -154,7 +162,7 @@ export class PlayerController {
       rootMult *
       passiveMult *
       (1 + mainLevelBonus) *
-      (1 + this.cultivation.intentRateBonus) *
+      (1 + this.cultivation.intentRateBonus + this.extraIntentBonus) *
       springMult
     );
   }
@@ -171,23 +179,25 @@ export class PlayerController {
 
   getMagnetRadius(qiankunLevel: number, hasStarryFusion: boolean): number {
     const rootMult =
-      (this.root === "green_dao" ? 1 + this.rootLevel * 0.1 : 1) * this.cultivation.magnetMult;
+      (this.root === "green_dao" ? 1 + this.rootLevel * 0.1 : 1) *
+      this.cultivation.magnetMult *
+      this.extraMagnetMult;
     const medR = this.getMeditationRadius(qiankunLevel, hasStarryFusion);
     return this.state === "meditating" ? medR * 2.4 * rootMult : 5.2 * rootMult;
   }
 
   getDamageReduction(qiankunLevel: number): number {
-    const cultDr = this.cultivation.baseDamageReduction;
-    if (this.state !== "meditating") return Math.min(0.45, cultDr);
+    const cultDr = Math.max(this.cultivation.baseDamageReduction, this.armorMitigation);
+    if (this.state !== "meditating") return Math.min(0.68, cultDr);
     const base = 0.2;
     const rootBonus = this.root === "mountain_still" ? this.rootLevel * 0.05 : 0;
     const passiveBonus =
       qiankunLevel > 0 ? 0.06 + (qiankunLevel - 1) * 0.05 : 0;
-    return Math.min(0.72, base + rootBonus + passiveBonus + cultDr);
+    return Math.min(0.78, base + rootBonus + passiveBonus + cultDr);
   }
 
   takeDamage(amount: number, qiankunLevel: number): boolean {
-    if (this.invulnTimer > 0 || this.dashTimer > 0) return false;
+    if (this.invulnTimer > 0 || this.dashTimer > 0 || this.treasureInvuln) return false;
     const dr = this.getDamageReduction(qiankunLevel);
     const actual = Math.max(1, amount * (1 - dr));
     this.hp = Math.max(0, this.hp - actual);
@@ -333,9 +343,11 @@ export class PlayerController {
       }
     }
 
-    // Continuous passive health regeneration from 青囊灵泉 when not meditating
-    if (this.state !== "meditating" && this.cultivation.passiveRegenPerSec > 0) {
-      this.heal(this.cultivation.passiveRegenPerSec * dt);
+    // Continuous passive health regeneration from 青囊灵泉 / RPG gear / difficulty when not meditating
+    if (this.state !== "meditating" && this.cultivation.passiveRegenPerSec + this.extraRegenPerSec > 0) {
+      this.heal((this.cultivation.passiveRegenPerSec + this.extraRegenPerSec) * dt);
+    } else if (this.state === "meditating" && this.extraRegenPerSec > 0) {
+      this.heal(this.extraRegenPerSec * dt);
     }
 
     // Keep player inside the current world's exact shaped terrace boundary

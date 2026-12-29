@@ -9,6 +9,7 @@ import type {
   LightningBoltVfx,
   LotusField,
   MeteorVfx,
+  SaveData,
   SchoolId,
   SkySwordVfx,
   SlashArcVfx,
@@ -186,6 +187,10 @@ export class DivineArtsSystem {
   cultivationDmgBonus = 0;
   cultivationCdCut = 0;
   cultivationXpBonus = 0;
+  rpgPowerMult = 1.0;
+  rpgSchoolBonus = { sword: 0, array: 0, thunder: 0, fire: 0 };
+  rpgExtraOrbitSwords = 0;
+  rpgDoubleCleave = false;
   private swordBossHitCooldown = 0;
   private bossThunderMarks = 0;
 
@@ -464,17 +469,51 @@ export class DivineArtsSystem {
         this.codexMasteryCount * 0.025 +
         this.runDamageBonus +
         this.cultivationDmgBonus) *
-      this.auraDmgMult
+      this.auraDmgMult *
+      this.rpgPowerMult
     );
   }
 
+  getSchoolDamageMult(school: SchoolId): number {
+    return 1 + (this.rpgSchoolBonus[school] ?? 0);
+  }
+
+  applyRpgLoadout(save: SaveData): void {
+    this.mainArtId = save.selectedMainArt;
+    this.mainLevel = Math.max(1, save.learnedArts[save.selectedMainArt] ?? 1);
+    this.subArts.clear();
+    for (const sid of (save.equippedSubArts ?? []).slice(0, 4)) {
+      const lv = save.learnedArts[sid] ?? 0;
+      if (lv > 0 && ARTS_DATA[sid]?.slot === "sub") {
+        this.subArts.set(sid, lv);
+      }
+    }
+    this.passives.clear();
+    for (const pid of (save.equippedPassives ?? []).slice(0, 3)) {
+      const lv = save.learnedArts[pid] ?? 0;
+      if (lv > 0 && ARTS_DATA[pid]?.slot === "passive") {
+        this.passives.set(pid, lv);
+      }
+    }
+    // Automatically activate any Fusion whose equipped arts reached Lv.5!
+    this.fusions.clear();
+    for (const r of FUSION_RECIPES) {
+      if (this.hasReqMet(r.requiredMainOrSub) && this.hasReqMet(r.requiredPartner)) {
+        this.fusions.add(r.id);
+      }
+    }
+    this.swords.length = 0;
+    this.syncOrbiterCount();
+  }
+
   private syncOrbiterCount(): void {
-    const target =
+    const baseTarget =
       this.mainArtId === "taibai_sword"
         ? Math.min(6, 1 + this.mainLevel)
         : this.mainArtId === "purple_seal"
           ? Math.min(3, 1 + Math.floor(this.mainLevel / 2))
           : 1;
+    const target = Math.min(8, baseTarget + (this.mainArtId === "taibai_sword" ? this.rpgExtraOrbitSwords : 0));
     while (this.swords.length < target) {
       const idx = this.swords.length;
       this.swords.push({
@@ -1058,6 +1097,27 @@ export class DivineArtsSystem {
       const boss = cb.getBossTarget();
       if (boss.active && Math.hypot(boss.x - x, boss.z - z) <= radius + boss.radius) {
         cb.onBossDamage(baseDmg * 1.15, "sword", "unsheathe_cleave");
+      }
+    }
+
+    if (this.rpgDoubleCleave) {
+      for (const offset of [-0.18, 0.18]) {
+        const a = angle + offset;
+        this.acquireProjectile(
+          "sword_arc",
+          x,
+          z,
+          Math.cos(a) * 18,
+          Math.sin(a) * 18,
+          1.45,
+          0.65,
+          baseDmg * 0.65,
+          a,
+          "#F5D06A",
+          8,
+          false,
+          "unsheathe_cleave"
+        );
       }
     }
 
