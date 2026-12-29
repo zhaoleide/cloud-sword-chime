@@ -1,6 +1,25 @@
 import { ARENA_RADIUS, getDurationScale } from "../data/realmsData";
+import {
+  computeStageEnemyMultipliers,
+  getChapterByStage,
+  RPG_REALMS_DATA,
+  SECRET_REALMS_DATA,
+} from "../data/rpgData";
 import { clampPointToStage, getStageDef } from "../data/stagesData";
-import type { ActiveProjectile, BossKind, HazardCircle, MonsterKind, PaceMode, RealmId, StageId, StageZone, TribulationState } from "../types";
+import type {
+  ActiveProjectile,
+  BossKind,
+  DifficultyId,
+  HazardCircle,
+  MonsterKind,
+  PaceMode,
+  RealmId,
+  RunKind,
+  SecretRealmId,
+  StageId,
+  StageZone,
+  TribulationState,
+} from "../types";
 import type { HordeManager, KillCallbackPayload } from "./HordeManager";
 import type { PlayerController } from "./PlayerController";
 
@@ -15,12 +34,22 @@ export interface DirectorCallbacks {
   onThunderStrike: (x: number, z: number) => void;
   onBreakthrough: (realm: RealmId, title: string, grantBiasLevelup: boolean) => void;
   onVictory: () => void;
+  onSecretWaveBossKilled?: (x: number, z: number, wave: number) => void;
   onFrostBurst?: (x: number, z: number) => void;
   onSteleBurst?: (x: number, z: number) => void;
   onZoneBlast?: (kind: "lava" | "abyss" | "lotus" | "cloud" | "star" | "thunder" | "chaos", x: number, z: number) => void;
   onBossPhaseChange?: (bossKind: BossKind, phase: number) => void;
   onEncounterOpen?: () => void;
   onNotice?: (text: string, duration: number) => void;
+}
+
+export interface RpgRunConfig {
+  runKind: RunKind;
+  difficulty: DifficultyId;
+  targetEnemyLevel: number;
+  secretRealmId?: SecretRealmId;
+  chapterAlreadyCleared?: boolean;
+  tribulationRealmIndex?: number;
 }
 
 export class RealmDirector {
@@ -32,21 +61,38 @@ export class RealmDirector {
   readonly enemyProjectiles: ActiveProjectile[] = [];
   readonly zones: StageZone[] = [];
 
+  // v5.0 RPG state
+  runKind: RunKind = "campaign";
+  difficulty: DifficultyId = "normal";
+  secretRealmId: SecretRealmId = "beast_blood_pool";
+  targetEnemyLevel = 1;
+  chapterKills = 0;
+  killsToBoss = 45;
+  chapterAlreadyCleared = false;
+  bossSummoned = false;
+  secretWave = 1;
+  secretWaveKills = 0;
+  secretWaveBossSpawned = false;
+  tribulationRealmIndex = 0;
+  private encounterSpawnedRpg = false;
+
   private readonly enemyProjPool: ActiveProjectile[] = [];
   private spawnTimer = 0.25;
   private zoneSpawnTimer = 2.0;
   private nextZoneId = 1;
   private thunderWaveTimer = 0;
-  private tideEndTime = 0;
-  private triggeredFoundation = false;
-  private triggeredCore = false;
-  private triggeredNascent = false;
-  private triggeredDragon = false;
-  private spawnedEncounterA = false;
-  private spawnedEncounterB = false;
-  private spawnedEncounterC = false;
   private bossActionCount = 0;
   private readonly queryBuf: number[] = [];
+
+  get subjugationPct(): number {
+    if (this.runKind !== "campaign") return 0;
+    return Math.min(1, this.chapterKills / Math.max(1, this.killsToBoss));
+  }
+
+  get bossReadyToSummon(): boolean {
+    if (this.runKind !== "campaign" || this.bossSummoned) return false;
+    return this.chapterAlreadyCleared || this.subjugationPct >= 0.35;
+  }
 
   private clampToRealm(x: number, z: number, margin = 18): { x: number; z: number } {
     return clampPointToStage(x, z, getStageDef(this.stageId).rimStyle, margin);
@@ -75,32 +121,28 @@ export class RealmDirector {
     };
   }
 
+  getEnemyMultipliers(): { hpMult: number; dmgMult: number; spdMult: number } {
+    return computeStageEnemyMultipliers(this.targetEnemyLevel, this.difficulty);
+  }
+
   private getWorldHpMult(): number {
-    const world = getStageDef(this.stageId).world;
-    if (world === "divine") return 1.62;
-    if (world === "immortal") return 1.38;
-    if (world === "demon") return 1.22;
-    return 1.0;
+    return this.getEnemyMultipliers().hpMult;
   }
 
   private getWorldDmgMult(): number {
-    const world = getStageDef(this.stageId).world;
-    if (world === "divine") return 1.32;
-    if (world === "immortal") return 1.2;
-    if (world === "demon") return 1.12;
-    return 1.0;
+    return this.getEnemyMultipliers().dmgMult;
   }
 
   private getCalamityHpMult(): number {
-    return 1 + this.calamityLevel * 0.18;
+    return 1 + this.calamityLevel * 0.14;
   }
 
   private getCalamitySpeedMult(): number {
-    return 1 + this.calamityLevel * 0.03;
+    return this.getEnemyMultipliers().spdMult * (1 + this.calamityLevel * 0.02);
   }
 
   private getCalamityDmgMult(): number {
-    return 1 + this.calamityLevel * 0.11;
+    return 1 + this.calamityLevel * 0.08;
   }
 
   private acquireEnemyProj(
@@ -164,7 +206,12 @@ export class RealmDirector {
     }
   }
 
-  reset(stageId: StageId = "terrace", calamityLevel = 0, spawnFortuneShrine = false): void {
+  reset(
+    stageId: StageId = "terrace",
+    calamityLevel = 0,
+    spawnFortuneShrine = false,
+    rpgCfg?: RpgRunConfig
+  ): void {
     this.stageId = stageId;
     this.calamityLevel = Math.max(0, Math.min(9, calamityLevel));
     this.progressionElapsed = 0;
@@ -174,19 +221,28 @@ export class RealmDirector {
       this.releaseEnemyProjAt(this.enemyProjectiles.length - 1);
     }
     this.zones.length = 0;
-    this.spawnTimer = 0.25;
+    this.spawnTimer = 0.2;
     this.zoneSpawnTimer = 2.0;
     this.nextZoneId = 1;
     this.thunderWaveTimer = 0;
-    this.tideEndTime = 0;
-    this.triggeredFoundation = false;
-    this.triggeredCore = false;
-    this.triggeredNascent = false;
-    this.triggeredDragon = false;
-    this.spawnedEncounterA = false;
-    this.spawnedEncounterB = false;
-    this.spawnedEncounterC = false;
     this.bossActionCount = 0;
+
+    // RPG state reset
+    this.runKind = rpgCfg?.runKind ?? "campaign";
+    this.difficulty = rpgCfg?.difficulty ?? "normal";
+    this.secretRealmId = rpgCfg?.secretRealmId ?? "beast_blood_pool";
+    const ch = getChapterByStage(stageId);
+    this.targetEnemyLevel = Math.max(1, rpgCfg?.targetEnemyLevel ?? ch.recLevel);
+    this.chapterKills = 0;
+    this.killsToBoss = ch.killsToBoss;
+    this.chapterAlreadyCleared = Boolean(rpgCfg?.chapterAlreadyCleared);
+    this.bossSummoned = false;
+    this.secretWave = 1;
+    this.secretWaveKills = 0;
+    this.secretWaveBossSpawned = false;
+    this.tribulationRealmIndex = rpgCfg?.tribulationRealmIndex ?? 0;
+    this.encounterSpawnedRpg = false;
+
     this.seedInitialZones();
     if (spawnFortuneShrine) {
       this.spawnEncounterShrine(0, -10.5);
@@ -357,13 +413,23 @@ export class RealmDirector {
 
     if (t.bossHp <= 0) {
       const finished = t.id;
+      const bx = t.bossX;
+      const bz = t.bossZ;
       t.bossKind = "none";
       t.active = false;
       this.hazards.length = 0;
       while (this.enemyProjectiles.length > 0) {
         this.releaseEnemyProjAt(this.enemyProjectiles.length - 1);
       }
-      if (finished === "core_thunder") {
+      if (this.runKind === "secret_realm") {
+        const clearedWave = this.secretWave;
+        this.secretWave += 1;
+        this.secretWaveKills = 0;
+        this.secretWaveBossSpawned = false;
+        this.targetEnemyLevel = Math.min(110, this.targetEnemyLevel + 2);
+        cb.onSecretWaveBossKilled?.(bx, bz, clearedWave);
+        cb.onNotice?.(`镇层妖王伏诛！迈入第 ${this.secretWave} 波（爆率/经验↑）`, 3.4);
+      } else if (finished === "core_thunder") {
         cb.onBreakthrough("core", "金丹凝成 · 借雷入道", false);
       } else if (finished === "nascent_demon") {
         cb.onBreakthrough("nascent", "元婴出窍 · 心魔尽散", true);
@@ -385,36 +451,26 @@ export class RealmDirector {
     }
     const scale = getDurationScale(paceMode);
     if (stage === "foundation") {
-      this.triggeredFoundation = true;
       this.progressionElapsed = 180 * scale;
-      this.startFoundationTide(player, horde, this.progressionElapsed);
+      this.startFoundationTide(player, horde);
       return 180;
     }
     if (stage === "core") {
-      this.triggeredFoundation = true;
-      this.triggeredCore = true;
       this.progressionElapsed = 420 * scale;
       this.startCoreThunder(player);
       return 420;
     }
     if (stage === "nascent") {
-      this.triggeredFoundation = true;
-      this.triggeredCore = true;
-      this.triggeredNascent = true;
       this.progressionElapsed = 690 * scale;
       this.startNascentDemon(player, horde);
       return 690;
     }
-    this.triggeredFoundation = true;
-    this.triggeredCore = true;
-    this.triggeredNascent = true;
-    this.triggeredDragon = true;
     this.progressionElapsed = 840 * scale;
     this.startDragonAscension(player);
     return 840;
   }
 
-  private startFoundationTide(player: PlayerController, horde: HordeManager, curProg: number): void {
+  private startFoundationTide(player: PlayerController, horde: HordeManager): void {
     this.tribulation = {
       ...this.createIdleTribulation(),
       active: true,
@@ -424,7 +480,6 @@ export class RealmDirector {
       bannerTimer: 3.4,
       progress: 0,
     };
-    this.tideEndTime = curProg + 28;
     const hpM = 1.35 * this.getWorldHpMult() * this.getCalamityHpMult();
     const dmgM = 1.1 * this.getWorldDmgMult() * this.getCalamityDmgMult();
     const vanguard: MonsterKind =
@@ -497,41 +552,31 @@ export class RealmDirector {
     }
   }
 
-  private startDragonAscension(player: PlayerController): void {
+  private startDragonAscension(player: PlayerController, overrideBoss?: { kind: BossKind; name: string; title: string }): void {
     const def = getStageDef(this.stageId);
-    const bossKind: BossKind = def.bossKind;
-    const bossName = def.bossName;
-    const baseHpByStage: Partial<Record<StageId, number>> = {
-      terrace: 15500,
-      bamboo: 14500,
-      sword_tomb: 16800,
-      demon_abyss: 22500,
-      rosy_palace: 25500,
-      thunder_court: 30000,
-      primordial_chaos: 32000,
-    };
-    const hpByWorld =
-      def.world === "divine"
-        ? 28500
-        : def.world === "immortal"
-          ? 24000
-          : def.world === "demon"
-            ? 21000
-            : 15500;
-    const baseHp = baseHpByStage[this.stageId] ?? hpByWorld;
-    const title = `化神飞升劫 · ${bossName}`;
-    const subtitle = `${def.name} · ${def.mechanicName}破敌登仙`;
+    const bossKind: BossKind = overrideBoss?.kind ?? def.bossKind;
+    const bossName = overrideBoss?.name ?? def.bossName;
+    const isWaveBoss = this.runKind === "secret_realm";
+    const baseHp = isWaveBoss ? 2200 : this.runKind === "tribulation" ? 3100 : 2800;
+    const title =
+      overrideBoss?.title ??
+      (isWaveBoss
+        ? `秘境第 ${this.secretWave} 波 · ${bossName}`
+        : `章节首领 · ${bossName}`);
+    const subtitle = `${def.name} · ${def.mechanicName}`;
 
-    const hp = Math.round(baseHp * this.getCalamityHpMult());
+    const bossLvScale = 1 + Math.max(0, this.targetEnemyLevel - 1) * 0.035;
+    const hp = Math.round(baseHp * bossLvScale * this.getWorldHpMult() * this.getCalamityHpMult());
     const bossPos = this.clampToRealm(player.x, Math.max(-ARENA_RADIUS + 18, player.z - 12), 18);
     this.bossActionCount = 0;
+    this.bossSummoned = true;
     this.tribulation = {
       ...this.createIdleTribulation(),
       active: true,
       id: "dragon_ascension",
       title,
       subtitle,
-      bannerTimer: 4.5,
+      bannerTimer: 4.0,
       bossKind,
       bossName,
       bossHp: hp,
@@ -542,6 +587,65 @@ export class RealmDirector {
       bossAttackTimer: 2.0,
     };
     this.thunderWaveTimer = 2.6;
+  }
+
+  startTribulationBoss(player: PlayerController): void {
+    const nextIdx = Math.min(RPG_REALMS_DATA.length - 1, this.tribulationRealmIndex + 1);
+    const nextRealm = RPG_REALMS_DATA[nextIdx];
+    this.startDragonAscension(player, {
+      kind: nextRealm.tribBoss,
+      name: nextRealm.tribBossName,
+      title: `渡劫天罚 · 冲击「${nextRealm.name}」`,
+    });
+  }
+
+  summonChapterBoss(player: PlayerController, force = false): boolean {
+    if (this.runKind !== "campaign") return false;
+    if (this.tribulation.active && this.tribulation.bossKind !== "none") return false;
+    if (!force && !this.bossReadyToSummon) return false;
+    this.startDragonAscension(player);
+    return true;
+  }
+
+  onMonsterKilledProgress(
+    isElite: boolean,
+    _x: number,
+    _z: number,
+    player: PlayerController,
+    horde: HordeManager,
+    cb: DirectorCallbacks
+  ): void {
+    const hasActiveBoss = this.tribulation.active && this.tribulation.bossKind !== "none";
+    if (this.runKind === "campaign") {
+      if (!this.bossSummoned) {
+        this.chapterKills += isElite ? 4 : 1;
+        if (!this.encounterSpawnedRpg && this.subjugationPct >= 0.45) {
+          this.encounterSpawnedRpg = true;
+          const a = Math.random() * Math.PI * 2;
+          this.spawnEncounterShrine(player.x + Math.cos(a) * 16, player.z + Math.sin(a) * 16);
+          cb.onNotice?.("仙缘显现 · 循罗盘金星得机缘赐福", 3.0);
+        }
+        if (this.subjugationPct >= 1 && !hasActiveBoss) {
+          this.startDragonAscension(player);
+          cb.onNotice?.(`讨伐满值 · ${this.tribulation.bossName}现身！`, 3.2);
+        }
+      }
+    } else if (this.runKind === "secret_realm") {
+      this.secretWaveKills += isElite ? 3 : 1;
+      if (this.secretWaveKills > 0 && this.secretWaveKills % 45 === 0) {
+        // Guaranteed Treasure Warden elite drop!
+        const a = Math.random() * Math.PI * 2;
+        const hpM = this.getWorldHpMult() * this.getCalamityHpMult() * 1.65;
+        const dmgM = this.getWorldDmgMult() * this.getCalamityDmgMult();
+        horde.spawnMonster("elite_warden", player.x + Math.cos(a) * 15, player.z + Math.sin(a) * 15, hpM, dmgM);
+        cb.onNotice?.("秘境异动 · 藏宝妖统现身！", 2.4);
+      }
+      if (!hasActiveBoss && !this.secretWaveBossSpawned && this.secretWaveKills >= 110) {
+        this.secretWaveBossSpawned = true;
+        this.startDragonAscension(player);
+        cb.onNotice?.(`第 ${this.secretWave} 波镇层妖王降临！`, 3.0);
+      }
+    }
   }
 
   update(
@@ -557,7 +661,6 @@ export class RealmDirector {
     if (t.bossHitFlash > 0) t.bossHitFlash = Math.max(0, t.bossHitFlash - dt * 4.5);
     t.bossRecoilX *= Math.pow(0.01, dt);
 
-    // Boss Realm-Clock Lock: progressionElapsed freezes while a Boss is alive so milestones never overwrite Bosses!
     const hasActiveBoss = t.active && t.bossKind !== "none";
     if (!hasActiveBoss) {
       this.progressionElapsed += dt;
@@ -565,105 +668,92 @@ export class RealmDirector {
 
     const norm = this.progressionElapsed / getDurationScale(paceMode);
 
-    // 1. Trigger major realm tribulations at exact milestones (only when no boss is active)
-    if (!hasActiveBoss) {
-      if (!this.triggeredFoundation && norm >= 180) {
-        this.triggeredFoundation = true;
-        this.startFoundationTide(player, horde, this.progressionElapsed);
-      } else if (!this.triggeredCore && norm >= 420) {
-        this.triggeredCore = true;
-        this.startCoreThunder(player);
-      } else if (!this.triggeredNascent && norm >= 690) {
-        this.triggeredNascent = true;
-        this.startNascentDemon(player, horde);
-      } else if (!this.triggeredDragon && norm >= 840) {
-        this.triggeredDragon = true;
-        this.startDragonAscension(player);
+    // Tribulation mode spawns the breakthrough boss immediately & drops borrow-thunder circles!
+    if (this.runKind === "tribulation") {
+      if (!this.bossSummoned) {
+        this.startTribulationBoss(player);
+      }
+      this.thunderWaveTimer -= dt;
+      if (this.thunderWaveTimer <= 0 && this.hazards.length < 4) {
+        this.thunderWaveTimer = 4.2;
+        const a = Math.random() * Math.PI * 2;
+        const r = 6 + Math.random() * 8;
+        const p = this.clampToRealm(player.x + Math.cos(a) * r, player.z + Math.sin(a) * r, 14);
+        this.hazards.push({
+          active: true,
+          kind: "thunder_borrow",
+          x: p.x,
+          z: p.z,
+          radius: 4.5,
+          timer: 0,
+          duration: 1.5,
+          triggered: false,
+          damage: 22 * this.getWorldDmgMult(),
+          color: "#E8DFB8",
+        });
       }
     }
 
-    // 1b. Spawn mid-run Daoist Encounter Shrines at 85s, 285s, and 490s
-    if (!hasActiveBoss && !this.spawnedEncounterA && norm >= 85) {
-      this.spawnedEncounterA = true;
-      const a = Math.random() * Math.PI * 2;
-      const d = 18 + Math.random() * 8;
-      this.spawnEncounterShrine(player.x + Math.cos(a) * d, player.z + Math.sin(a) * d);
-      cb.onNotice?.("机缘显现 · 循罗盘金星寻觅光柱", 3.0);
-    } else if (!hasActiveBoss && !this.spawnedEncounterB && norm >= 285) {
-      this.spawnedEncounterB = true;
-      const a = Math.random() * Math.PI * 2;
-      const d = 18 + Math.random() * 8;
-      this.spawnEncounterShrine(player.x + Math.cos(a) * d, player.z + Math.sin(a) * d);
-      cb.onNotice?.("古道仙缘 · 循罗盘金星赴奇遇", 3.0);
-    } else if (!hasActiveBoss && !this.spawnedEncounterC && norm >= 490) {
-      this.spawnedEncounterC = true;
-      const a = Math.random() * Math.PI * 2;
-      const d = 18 + Math.random() * 8;
-      this.spawnEncounterShrine(player.x + Math.cos(a) * d, player.z + Math.sin(a) * d);
-      cb.onNotice?.("奇遇再临 · 寻金星光柱得悟道机缘", 3.0);
-    }
-
-    // 2. Foundation tide completion
-    if (t.active && t.id === "foundation_tide") {
-      t.progress = Math.min(1, Math.max(0, 1 - (this.tideEndTime - this.progressionElapsed) / 28));
-      if (this.progressionElapsed >= this.tideEndTime) {
-        t.active = false;
-        horde.clearAllNear(player.x, player.z, 28, cb.onKill);
-        cb.onBreakthrough("foundation", "道基已铸 · 剑鸣初震", false);
-      }
-    }
-
-    // 3. Regular ambient horde spawning with behavioral archetypes
+    // Regular ambient horde spawning (tuned for brisk Campaign vs ultra-dense Secret Realm grinding!)
     const stageDef = getStageDef(this.stageId);
-    const cap = norm >= 780 ? 1150 : norm >= 600 ? 680 : norm >= 360 ? 340 : norm >= 150 ? 160 : 85;
-    const paceRateMult = paceMode === "condensed" ? 1.28 : 1.0;
-    const baseRate = (norm >= 780 ? 28 : norm >= 600 ? 18 : norm >= 360 ? 11 : norm >= 150 ? 6.5 : 3.8) * paceRateMult;
-    const hpMult = (1 + norm / 260) * this.getWorldHpMult() * this.getCalamityHpMult();
-    const dmgMult = (1 + norm / 520) * this.getWorldDmgMult() * this.getCalamityDmgMult();
+    const isSecret = this.runKind === "secret_realm";
+    const secretDef = isSecret ? SECRET_REALMS_DATA[this.secretRealmId] : null;
+    const cap = isSecret
+      ? Math.min(620, 260 + this.secretWave * 45)
+      : this.runKind === "tribulation"
+        ? 42
+        : 120 + Math.min(80, this.chapterKills);
+    const baseRate = isSecret
+      ? 10.5 * (secretDef?.spawnRateMult ?? 1.75)
+      : this.runKind === "tribulation"
+        ? 1.2
+        : 6.2;
+    const hpMult = this.getWorldHpMult() * this.getCalamityHpMult();
+    const dmgMult = this.getWorldDmgMult() * this.getCalamityDmgMult();
     const spdMult = stageDef.enemySpeedMult * this.getCalamitySpeedMult();
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && horde.activeCount < cap) {
       this.spawnTimer = 1.0 / baseRate;
-      const batch = norm >= 780 ? 8 : norm >= 600 ? 5 : norm >= 360 ? 3 : 2;
+      const batch = isSecret ? 5 : this.runKind === "tribulation" ? 1 : 3;
+      const progAge = isSecret ? 320 : Math.min(350, 90 + this.chapterKills * 4.5 + norm * 0.4);
       for (let i = 0; i < batch; i++) {
         const a = Math.random() * Math.PI * 2;
-        const dist = 17 + Math.random() * 14;
+        const dist = 16 + Math.random() * 14;
         const sx = Math.max(-ARENA_RADIUS + 2, Math.min(ARENA_RADIUS - 2, player.x + Math.cos(a) * dist));
         const sz = Math.max(-ARENA_RADIUS + 2, Math.min(ARENA_RADIUS - 2, player.z + Math.sin(a) * dist));
         const roll = Math.random();
         let kind: MonsterKind = "crow";
-        // Disjoint probability buckets preserve golem share & regional signature diversity!
-        if (norm >= 300 && roll >= 0.992) {
+        if (roll >= 0.985) {
           kind = "elite_warden";
-        } else if (norm >= 220 && roll >= 0.972) {
+        } else if (roll >= 0.958) {
           kind = "banner_monk";
-        } else if (norm >= 180 && roll >= 0.972 - stageDef.golemBias) {
+        } else if (progAge >= 120 && roll >= 0.958 - stageDef.golemBias) {
           kind = "golem";
         } else if (this.stageId === "bamboo") {
-          if (norm >= 18 && roll < 0.28) kind = "bamboo_mantis";
-          else if (norm >= 70 && roll >= 0.28 && roll < 0.37) kind = "ink_archer";
-          else if (norm >= 85 && roll >= 0.37 && roll < 0.45) kind = "ember_imp";
-          else if (norm >= 110 && roll >= 0.45 && roll < 0.52) kind = "lunge_wolf";
-          else if (norm >= 60 && roll >= 0.68) kind = "wolf";
+          if (roll < 0.28) kind = "bamboo_mantis";
+          else if (roll >= 0.28 && roll < 0.37) kind = "ink_archer";
+          else if (roll >= 0.37 && roll < 0.45) kind = "ember_imp";
+          else if (roll >= 0.45 && roll < 0.52) kind = "lunge_wolf";
+          else if (roll >= 0.68) kind = "wolf";
         } else if (this.stageId === "sword_tomb") {
-          if (norm >= 18 && roll < 0.28) kind = "sword_wraith";
-          else if (norm >= 55 && roll >= 0.28 && roll < 0.39) kind = "ember_imp";
-          else if (norm >= 80 && roll >= 0.39 && roll < 0.49) kind = "shield_guard";
-          else if (norm >= 110 && roll >= 0.49 && roll < 0.56) kind = "lunge_wolf";
-          else if (norm >= 60 && roll >= 0.64) kind = "wolf";
+          if (roll < 0.28) kind = "sword_wraith";
+          else if (roll >= 0.28 && roll < 0.39) kind = "ember_imp";
+          else if (roll >= 0.39 && roll < 0.49) kind = "shield_guard";
+          else if (roll >= 0.49 && roll < 0.56) kind = "lunge_wolf";
+          else if (roll >= 0.64) kind = "wolf";
         } else if (this.stageId === "frost_abyss") {
-          if (norm >= 18 && roll < 0.24) kind = "frost_toad";
-          else if (norm >= 60 && roll >= 0.24 && roll < 0.33) kind = "ink_archer";
-          else if (norm >= 85 && roll >= 0.33 && roll < 0.43) kind = "shield_guard";
-          else if (norm >= 110 && roll >= 0.43 && roll < 0.50) kind = "lunge_wolf";
-          else if (norm >= 60 && roll >= 0.60) kind = "wolf";
+          if (roll < 0.24) kind = "frost_toad";
+          else if (roll >= 0.24 && roll < 0.33) kind = "ink_archer";
+          else if (roll >= 0.33 && roll < 0.43) kind = "shield_guard";
+          else if (roll >= 0.43 && roll < 0.50) kind = "lunge_wolf";
+          else if (roll >= 0.60) kind = "wolf";
         } else {
-          if (norm >= 40 && roll < 0.10) kind = "ink_archer";
-          else if (norm >= 70 && roll >= 0.10 && roll < 0.19) kind = "shield_guard";
-          else if (norm >= 95 && roll >= 0.19 && roll < 0.25) kind = "ember_imp";
-          else if (norm >= 110 && roll >= 0.25 && roll < 0.31) kind = "lunge_wolf";
-          else if (norm >= 60 && roll >= 0.55) kind = "wolf";
+          if (roll < 0.11) kind = "ink_archer";
+          else if (roll >= 0.11 && roll < 0.20) kind = "shield_guard";
+          else if (roll >= 0.20 && roll < 0.27) kind = "ember_imp";
+          else if (roll >= 0.27 && roll < 0.34) kind = "lunge_wolf";
+          else if (roll >= 0.54) kind = "wolf";
         }
 
         const isHeavy =

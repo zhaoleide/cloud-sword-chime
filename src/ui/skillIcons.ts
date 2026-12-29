@@ -1,6 +1,14 @@
 import type { DamageSourceId, EncounterChoice, MeridianId, SkillDamageEntry } from "../types";
 
-export type SkillIconId = DamageSourceId | EncounterChoice["id"] | MeridianId;
+export type EquipIconId =
+  | "equip_weapon"
+  | "equip_robe"
+  | "equip_helm"
+  | "equip_amulet"
+  | "equip_ring"
+  | "equip_boots";
+
+export type SkillIconId = DamageSourceId | EncounterChoice["id"] | MeridianId | EquipIconId;
 
 export interface SkillIconOptions {
   size?: number;
@@ -312,6 +320,93 @@ function getMotif(id: SkillIconId, fg: string, acc: string, ink: string): string
         <circle cx="18" cy="21.5" r="1.4" fill="${fg}"/>
       `;
 
+    // ====== 10 本命法宝 ======
+    case "sword_box":
+      return `
+        <rect x="11" y="9" width="14" height="19" rx="2.5" fill="${fg}" fill-opacity="0.26" stroke="${ink}" stroke-width="1.3"/>
+        <line x1="14.5" y1="6.5" x2="14.5" y2="25" stroke="${fg}" stroke-width="1.8" stroke-linecap="round"/>
+        <line x1="18" y1="5" x2="18" y2="26" stroke="${acc}" stroke-width="2" stroke-linecap="round"/>
+        <line x1="21.5" y1="6.5" x2="21.5" y2="25" stroke="${fg}" stroke-width="1.8" stroke-linecap="round"/>
+        <rect x="10" y="21" width="16" height="2.8" rx="1" fill="${acc}" stroke="${ink}" stroke-width="1"/>
+      `;
+    case "devour_gourd":
+      return `
+        <circle cx="18" cy="13.5" r="4.6" fill="${fg}" stroke="${ink}" stroke-width="1.2"/>
+        <circle cx="18" cy="22.8" r="7.2" fill="${fg}" stroke="${ink}" stroke-width="1.3"/>
+        <path d="M13 17.5 Q18 19.2 23 17.5" fill="none" stroke="${acc}" stroke-width="2"/>
+        <rect x="16.2" y="6.2" width="3.6" height="3.2" rx="0.8" fill="${acc}" stroke="${ink}" stroke-width="1"/>
+        <circle cx="15.5" cy="21" r="1.4" fill="#fff5cf" opacity="0.7"/>
+      `;
+    case "heaven_seal":
+      return `
+        <path d="M12 18 L14 11 L22 11 L24 18 Z" fill="${acc}" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/>
+        <rect x="8.5" y="18" width="19" height="9" rx="1.6" fill="${fg}" stroke="${ink}" stroke-width="1.3"/>
+        <line x1="12" y1="22.5" x2="24" y2="22.5" stroke="#fff6d4" stroke-width="1.6" stroke-dasharray="3 2"/>
+      `;
+    case "asura_banner":
+      return `
+        <line x1="12" y1="6" x2="12" y2="30" stroke="${ink}" stroke-width="2.1" stroke-linecap="round"/>
+        <path d="M12 8 L27.5 11.5 L24 16.5 L27.5 22 L12 21 Z" fill="${fg}" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/>
+        <circle cx="18.5" cy="15.2" r="2.6" fill="${acc}" stroke="${ink}" stroke-width="0.9"/>
+      `;
+    case "thunder_drum":
+      return `
+        <circle cx="18" cy="18" r="9.6" fill="${fg}" fill-opacity="0.22" stroke="${fg}" stroke-width="2"/>
+        <circle cx="18" cy="18" r="6" fill="none" stroke="${acc}" stroke-width="1.4"/>
+        <path d="M19.5 10.5 L14.5 18.5 L18.2 18.5 L16.5 25.5 L22.2 17 L18.4 17 Z" fill="${acc}" stroke="${ink}" stroke-width="0.9" stroke-linejoin="round"/>
+      `;
+    case "frost_mirror":
+      return `
+        <polygon points="18,6 27.5,12 27.5,24 18,30 8.5,24 8.5,12" fill="${fg}" fill-opacity="0.28" stroke="${fg}" stroke-width="1.8"/>
+        <polygon points="18,10.5 24,14.5 24,21.5 18,25.5 12,21.5 12,14.5" fill="#e6f6ff" fill-opacity="0.82" stroke="${ink}" stroke-width="1"/>
+        <line x1="14" y1="14" x2="21.5" y2="21.5" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/>
+      `;
+    case "jade_lotus_seat":
+      return `
+        <path d="M18 8 C14 14 14 19 18 24 C22 19 22 14 18 8 Z" fill="${fg}" stroke="${ink}" stroke-width="1.1"/>
+        <path d="M10 15 C11 20 14 23 18 24 C17 19 14 16 10 15 Z" fill="${fg}" fill-opacity="0.78" stroke="${ink}" stroke-width="1"/>
+        <path d="M26 15 C25 20 22 23 18 24 C19 19 22 16 26 15 Z" fill="${fg}" fill-opacity="0.78" stroke="${ink}" stroke-width="1"/>
+        <ellipse cx="18" cy="26.5" rx="9" ry="2.6" fill="${acc}" stroke="${ink}" stroke-width="1.1"/>
+      `;
+    case "donghuang_bell":
+      return `
+        <path d="M18 7.2 C12.5 7.2 10.5 14 9 25 L27 25 C25.5 14 23.5 7.2 18 7.2 Z" fill="${acc}" stroke="${ink}" stroke-width="1.3" stroke-linejoin="round"/>
+        <rect x="7.5" y="24.5" width="21" height="3.2" rx="1.2" fill="${fg}" stroke="${ink}" stroke-width="1.1"/>
+        <circle cx="18" cy="17.2" r="3" fill="none" stroke="${ink}" stroke-width="1.3"/>
+      `;
+    case "zhuxian_scroll":
+      return `
+        <rect x="8.5" y="9" width="19" height="18" rx="1.8" fill="${fg}" fill-opacity="0.22" stroke="${fg}" stroke-width="1.7"/>
+        <path d="M12.5 12.5 L23.5 23.5 M23.5 12.5 L12.5 23.5" stroke="${fg}" stroke-width="2.1" stroke-linecap="round"/>
+        <circle cx="18" cy="18" r="2.6" fill="${acc}" stroke="${ink}" stroke-width="0.9"/>
+      `;
+    case "hongmeng_pagoda":
+      return `
+        <path d="M18 6 L20.5 11 L15.5 11 Z" fill="${acc}" stroke="${ink}" stroke-width="1"/>
+        <rect x="13" y="11.5" width="10" height="4.8" rx="0.8" fill="${fg}" stroke="${ink}" stroke-width="1.1"/>
+        <rect x="11" y="17" width="14" height="5" rx="0.8" fill="${acc}" stroke="${ink}" stroke-width="1.1"/>
+        <rect x="8.8" y="22.8" width="18.4" height="5.5" rx="1" fill="${fg}" stroke="${ink}" stroke-width="1.2"/>
+      `;
+    case "treasure_skill":
+      return `
+        <circle cx="18" cy="18" r="10.2" fill="${fg}" fill-opacity="0.24" stroke="${acc}" stroke-width="1.8"/>
+        <path d="M18 8.5 L21 15 L27.5 18 L21 21 L18 27.5 L15 21 L8.5 18 L15 15 Z" fill="${acc}" stroke="${ink}" stroke-width="1"/>
+      `;
+
+    // ====== 6 装备部位 ======
+    case "equip_weapon":
+      return `<path d="M25 8 L28 11 L15 24 L11 25 L12 21 Z" fill="${fg}" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/><line x1="9" y1="20" x2="16" y2="27" stroke="${acc}" stroke-width="2.1" stroke-linecap="round"/>`;
+    case "equip_robe":
+      return `<path d="M13 8 L18 11 L23 8 L28 14 L24 17 L22 14.5 L23 28 L13 28 L14 14.5 L12 17 L8 14 Z" fill="${fg}" fill-opacity="0.72" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/>`;
+    case "equip_helm":
+      return `<path d="M9 22 C9 13 13 9 18 9 C23 9 27 13 27 22 Z" fill="${fg}" fill-opacity="0.65" stroke="${ink}" stroke-width="1.2"/><rect x="8" y="22" width="20" height="4" rx="1.4" fill="${acc}" stroke="${ink}" stroke-width="1.1"/><circle cx="18" cy="11.5" r="2.1" fill="${acc}" stroke="${ink}" stroke-width="0.9"/>`;
+    case "equip_amulet":
+      return `<circle cx="18" cy="18" r="8.5" fill="none" stroke="${fg}" stroke-width="2.4"/><circle cx="18" cy="18" r="3.4" fill="${acc}" stroke="${ink}" stroke-width="1"/><line x1="18" y1="6.5" x2="18" y2="10" stroke="${ink}" stroke-width="1.5"/>`;
+    case "equip_ring":
+      return `<circle cx="18" cy="20" r="7.5" fill="none" stroke="${acc}" stroke-width="3"/><polygon points="18,7 22.2,11.5 18,15 13.8,11.5" fill="${fg}" stroke="${ink}" stroke-width="1"/>`;
+    case "equip_boots":
+      return `<path d="M12 10 L19 10 L19 20 L27 22 L27 27 L10 27 L10 19 Z" fill="${fg}" fill-opacity="0.76" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/><line x1="10" y1="24" x2="27" y2="24" stroke="${acc}" stroke-width="1.5"/>`;
+
     // ====== 2 特殊输出源 ======
     case "unsheathe_cleave":
       return `
@@ -338,7 +433,9 @@ export function renderSkillIcon(id: SkillIconId, opts: SkillIconOptions = {}): s
       id === "starry_array" ||
       id === "divine_thunder_edict" ||
       id === "thunder_prison" ||
-      id === "karma_lotus_fire");
+      id === "karma_lotus_fire" ||
+      id === "donghuang_bell" ||
+      id === "hongmeng_pagoda");
   const baseColor = opts.color ?? "#2B7A78";
   const bgFill = isGolden ? "#1e252e" : "#f7f1e2";
   const outerStroke = isGolden ? "#c89b28" : "#2f2a24";
@@ -362,6 +459,7 @@ export function formatDamageNum(n: number): string {
 
 function kindBadgeLabel(entry: SkillDamageEntry): string {
   if (entry.kind === "fusion") return "合道";
+  if (entry.kind === "treasure") return `法宝${entry.level}★`;
   if (entry.kind === "cleave") return "剑意";
   if (entry.kind === "zone") return "地脉";
   if (entry.maxLevel > 0 && entry.level >= entry.maxLevel) return "圆满";

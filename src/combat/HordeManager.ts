@@ -35,6 +35,9 @@ export class HordeManager {
   totalKills = 0;
   bisectedKills = 0;
   stageRimStyle: 0 | 1 | 2 | 3 = 0;
+  critRate = 0.06;
+  critMult = 1.55;
+  schoolDmgMult: Record<SchoolId, number> = { sword: 1, array: 1, thunder: 1, fire: 1 };
   onHitFeedback?: (school: SchoolId, isHeavy: boolean, isCounter: boolean) => void;
   onDamageRecorded?: (source: DamageSourceId, dealtDamage: number, killed: boolean, isCounter: boolean) => void;
   onCombatPopup?: (
@@ -446,7 +449,7 @@ export class HordeManager {
     const m = this.monsters[index];
     if (!m || !m.active || m.dissolve > 0) return false;
 
-    let finalAmount = amount;
+    let finalAmount = amount * (this.schoolDmgMult[school] ?? 1);
     let isCounter = false;
 
     if (triggerFlash) {
@@ -535,17 +538,25 @@ export class HordeManager {
       this.onHitFeedback?.(school, isHeavy, isCounter);
     }
 
+    const isCrit =
+      triggerFlash && !isCounter && this.critRate > 0 && Math.random() < this.critRate;
+    if (isCrit) {
+      finalAmount *= this.critMult;
+    }
+
     const dealt = Math.max(0, Math.min(m.hp, finalAmount));
     const killed = m.hp - finalAmount <= 0;
     const isHeavyPopup =
-      isCounter || source === "unsheathe_cleave" || finalAmount >= Math.max(85, m.maxHp * 0.55);
+      isCounter || isCrit || source === "unsheathe_cleave" || finalAmount >= m.maxHp * 0.45;
     const popupTag = isCounter
       ? "破招"
-      : source === "unsheathe_cleave" && finalAmount >= 140
-        ? "惊鸿"
-        : source === "divine_thunder_edict" || source === "thunder_prison"
-          ? "雷爆"
-          : undefined;
+      : isCrit
+        ? "暴击"
+        : source === "unsheathe_cleave" && finalAmount >= m.maxHp * 0.35
+          ? "惊鸿"
+          : source === "divine_thunder_edict" || source === "thunder_prison"
+            ? "雷爆"
+            : undefined;
     if (finalAmount >= 1 && this.onCombatPopup && (triggerFlash || isHeavyPopup || dealt >= 12)) {
       this.onCombatPopup(
         m.x,

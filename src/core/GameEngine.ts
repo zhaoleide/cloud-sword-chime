@@ -3,17 +3,19 @@ import { PentatonicSynth } from "../audio/PentatonicSynth";
 import { DivineArtsSystem } from "../combat/DivineArtsSystem";
 import { HordeManager } from "../combat/HordeManager";
 import type { KillCallbackPayload } from "../combat/HordeManager";
+import { LootAndTreasureSystem } from "../combat/LootAndTreasureSystem";
+import type { LootCallbacks } from "../combat/LootAndTreasureSystem";
 import { PlayerController } from "../combat/PlayerController";
 import { RealmDirector, isFinalAscensionBoss } from "../combat/RealmDirector";
 import {
   ARTS_DATA,
   computeCultivationBonuses,
-  computeImmortalForm,
   ENCOUNTER_CHOICES,
   FUSION_RECIPES,
   getMeridianDef,
   getRelicDef,
   getRootDef,
+  IMMORTAL_FORM_NAMES,
   SCHOOL_META,
 } from "../data/artsData";
 import {
@@ -22,6 +24,20 @@ import {
   getTargetDuration,
   xpNeededForLevel,
 } from "../data/realmsData";
+import {
+  computeRpgFormTier,
+  computeRpgPlayerStats,
+  DIFFICULTIES_DATA,
+  EQUIP_RARITY_META,
+  EQUIP_SLOT_META,
+  generateEquipmentDrop,
+  getChapterByStage,
+  getSecretTierDef,
+  RPG_REALMS_DATA,
+  rpgXpForLevel,
+  SECRET_REALMS_DATA,
+  TREASURES_DATA,
+} from "../data/rpgData";
 import { clampPointToStage, getArenaRadiusAtAngle, getStageDef } from "../data/stagesData";
 import { generateVerdictPoem } from "../data/verdictPoems";
 import { DynamicLightPool } from "../render/DynamicLightPool";
@@ -34,9 +50,12 @@ import type { VfxTexturePack } from "../render/VfxRenderer";
 import { FloatingCombatText } from "../ui/FloatingCombatText";
 import type {
   ArtId,
+  AutoSalvageRarity,
   DamageSourceId,
   DebugGameState,
+  DifficultyId,
   EncounterChoice,
+  EquipSlot,
   FusionId,
   GameMode,
   HudSnapshot,
@@ -47,9 +66,12 @@ import type {
   RelicId,
   RootId,
   RunCombatMetrics,
+  RunKind,
   SchoolId,
+  SecretRealmId,
   SkillDamageEntry,
   StageId,
+  TreasureId,
   UpgradeChoice,
   VerdictRecord,
 } from "../types";
@@ -81,6 +103,7 @@ export class GameEngine {
   readonly horde = new HordeManager();
   readonly arts = new DivineArtsSystem();
   readonly director = new RealmDirector();
+  readonly loot = new LootAndTreasureSystem();
 
   readonly sceneMgr: SceneManager;
   readonly lightPool = new DynamicLightPool();
@@ -132,6 +155,16 @@ export class GameEngine {
   private levelUpBurstTimer = 0;
   private levelUpBurstMax = 1.3;
   private preModalFormTier: ImmortalFormTier = 0;
+  private runLevelsGained = 0;
+  private notifiedRealmCap = false;
+  private currentLifeOnKill = 0;
+  private lastRpgCombatPower = 0;
+  private lastRpgAtk = 0;
+  private lastRpgDef = 0;
+  private lastRpgCritRate = 0.06;
+  private lastRpgXpMult = 1.0;
+  private lastRpgLootLuck = 0;
+  private lastRpgCdCut = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -201,41 +234,75 @@ export class GameEngine {
     this.horde.stageRimStyle = initStage.rimStyle;
     this.synth.setStageMode(initStage.id);
     this.player.reset(root, Math.max(1, this.save.snapshot.rootLevels[root]), this.applyCultivationSnapshot());
+    const initRpg = computeRpgPlayerStats(this.save.snapshot);
+    this.player.maxHp = initRpg.maxHp;
+    this.player.hp = initRpg.maxHp;
+    this.level = this.save.snapshot.playerLevel;
+    this.xp = this.save.snapshot.playerXp;
+    this.xpNeeded = rpgXpForLevel(this.level);
     this.arts.codexMasteryCount = this.save.snapshot.unlockedFusions.length;
     this.arts.reset(this.save.snapshot.selectedMainArt);
+    this.arts.applyRpgLoadout(this.save.snapshot);
     this.syncPlayerForm(0, true);
     this.bindEvents(canvas);
     this.pushHud();
   }
 
   private applyCultivationSnapshot() {
-    const bonus = computeCultivationBonuses(this.save.snapshot.meridianLevels);
+    const snap = this.save.snapshot;
+    const bonus = computeCultivationBonuses(snap.meridianLevels);
+    const rpg = computeRpgPlayerStats(snap);
+    const diff = DIFFICULTIES_DATA[snap.difficulty];
+
     this.player.cultivation = bonus;
+    this.player.armorMitigation = rpg.armorMitigation;
+    this.player.extraRegenPerSec = rpg.passiveRegen + diff.extraRegen;
+    this.player.extraMoveSpeedBonus = rpg.moveSpeedBonus;
+    this.player.extraMagnetMult = rpg.magnetMult;
+    this.player.extraIntentBonus = rpg.intentRateBonus;
+
     this.arts.cultivationDmgBonus = bonus.damageBonus;
-    this.arts.cultivationCdCut = bonus.cooldownCut;
+    this.arts.cultivationCdCut = rpg.cdCut;
     this.arts.cultivationXpBonus = bonus.xpBonus;
+    this.arts.rpgPowerMult = rpg.powerMult;
+    this.arts.rpgSchoolBonus = rpg.schoolDmgBonus;
+    this.arts.rpgExtraOrbitSwords = rpg.extraOrbitSwords;
+    this.arts.rpgDoubleCleave = rpg.doubleCleave;
+
+    this.horde.critRate = rpg.critRate;
+    this.horde.critMult = rpg.critMult;
+    this.horde.schoolDmgMult = {
+      sword: 1 + rpg.schoolDmgBonus.sword,
+      array: 1 + rpg.schoolDmgBonus.array,
+      thunder: 1 + rpg.schoolDmgBonus.thunder,
+      fire: 1 + rpg.schoolDmgBonus.fire,
+    };
+
+    this.currentLifeOnKill = rpg.lifeOnKill;
+    this.lastRpgCombatPower = rpg.combatPower;
+    this.lastRpgAtk = rpg.atk;
+    this.lastRpgDef = rpg.def;
+    this.lastRpgCritRate = rpg.critRate;
+    this.lastRpgXpMult = rpg.xpMult;
+    this.lastRpgLootLuck = rpg.lootLuck;
+    this.lastRpgCdCut = rpg.cdCut;
+
+    if (this.player.maxHp < rpg.maxHp && this.mode === "playing") {
+      this.player.applyMaxHpBonus(rpg.maxHp);
+    }
     return bonus;
   }
 
   private syncPlayerForm(dt: number, instant = false): boolean {
-    const realmInfo = getRealmAtTime(
-      this.elapsed,
-      this.save.snapshot.paceMode,
-      this.ascended
-    );
+    const snap = this.save.snapshot;
+    const tier = computeRpgFormTier(snap.rpgRealmIndex, snap.playerLevel);
+    const name = IMMORTAL_FORM_NAMES[tier];
     const isMenu = this.mode === "menu";
-    const { tier, name } = computeImmortalForm({
-      level: this.level,
-      realmId: realmInfo.realm.id,
-      fusionCount: this.arts.fusions.size,
-      cultivationRanks: this.player.cultivation.totalRanks,
-      isMenu,
-    });
     const prevTier = this.player.formTier;
     this.player.formTier = tier;
     this.player.formName = name;
     const primarySchool = isMenu
-      ? ARTS_DATA[this.save.snapshot.selectedMainArt].school
+      ? ARTS_DATA[snap.selectedMainArt].school
       : this.arts.getPrimarySchool();
     this.player.schoolAuraHex = SCHOOL_META[primarySchool].color;
     if (instant) {
@@ -284,6 +351,14 @@ export class GameEngine {
 
       if (e.code === "Space" && this.mode === "playing") {
         this.dashQueued = true;
+      } else if ((e.code === "KeyE" || e.code === "Digit1") && !e.repeat && this.mode === "playing") {
+        this.castTreasure(0);
+      } else if ((e.code === "KeyQ" || e.code === "Digit2") && !e.repeat && this.mode === "playing") {
+        this.castTreasure(1);
+      } else if (e.code === "KeyB" && !e.repeat && this.mode === "playing") {
+        this.summonChapterBoss();
+      } else if (e.code === "KeyG" && !e.repeat && this.mode === "playing") {
+        this.extractRun();
       } else if (e.code === "KeyM" && !e.repeat) {
         this.toggleMute();
       } else if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat && (this.mode === "playing" || this.mode === "paused")) {
@@ -402,17 +477,70 @@ export class GameEngine {
   }
 
   startNewRun(): void {
+    if (this.save.snapshot.runMode === "secret_realm") {
+      this.startSecretRealmRun(this.save.snapshot.selectedSecretRealm);
+    } else {
+      this.startCampaignRun(this.save.snapshot.selectedStage);
+    }
+  }
+
+  startCampaignRun(stageId?: StageId): void {
+    const target = stageId ?? this.save.snapshot.selectedStage;
+    if (this.save.snapshot.unlockedStages.includes(target)) {
+      this.save.selectStage(target);
+    }
+    this.save.setRunMode("campaign");
+    const chosen = this.save.snapshot.selectedStage;
+    const ch = getChapterByStage(chosen);
+    this.launchExpedition("campaign", chosen, ch.recLevel);
+  }
+
+  startSecretRealmRun(secretId?: SecretRealmId): void {
+    const sid = secretId ?? this.save.snapshot.selectedSecretRealm;
+    this.save.selectSecretRealm(sid);
+    const sDef = SECRET_REALMS_DATA[sid];
+    const tierDef = getSecretTierDef(this.save.snapshot.secretRealmTier);
+    this.launchExpedition("secret_realm", sDef.biomeStage, tierDef.monsterLevel, sid);
+  }
+
+  startTribulationRun(): boolean {
+    const curIdx = this.save.snapshot.rpgRealmIndex;
+    if (curIdx >= RPG_REALMS_DATA.length - 1) return false;
+    const nextRealm = RPG_REALMS_DATA[curIdx + 1];
+    this.launchExpedition("tribulation", nextRealm.tribStage, Math.max(1, nextRealm.levelCap - 2), undefined, curIdx);
+    return true;
+  }
+
+  startNextChapter(): void {
+    const nextId = this.latestVerdict?.nextStageId;
+    if (nextId && this.save.snapshot.unlockedStages.includes(nextId)) {
+      this.startCampaignRun(nextId);
+    } else {
+      this.startNewRun();
+    }
+  }
+
+  private launchExpedition(
+    runKind: RunKind,
+    stageId: StageId,
+    targetEnemyLevel: number,
+    secretRealmId?: SecretRealmId,
+    tribulationRealmIndex?: number
+  ): void {
     this.synth.unlock();
     const snap = this.save.snapshot;
     const root = snap.selectedRoot;
     const rootLv = Math.max(1, snap.rootLevels[root]);
-    const stageDef = getStageDef(snap.selectedStage);
+    const stageDef = getStageDef(stageId);
     const relic = snap.selectedRelic;
 
     this.env.setStage(stageDef);
     this.synth.setStageMode(stageDef.id);
     const cult = this.applyCultivationSnapshot();
+    const rpg = computeRpgPlayerStats(snap);
     this.player.reset(root, rootLv, cult);
+    this.player.maxHp = rpg.maxHp;
+    this.player.hp = rpg.maxHp;
     this.rerollsLeft = cult.rerollsPerRun;
     this.maxRerolls = cult.rerollsPerRun;
     this.revivesLeft = cult.revivesPerRun;
@@ -420,13 +548,24 @@ export class GameEngine {
     this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
     this.horde.stageRimStyle = stageDef.rimStyle;
     this.horde.reset();
+    this.loot.reset();
 
     this.arts.codexMasteryCount = snap.unlockedFusions.length;
     this.arts.cleaveRangeMult = relic === "jade_cleave" ? 1.18 : 1.0;
     this.arts.thunderRelicCdCut = relic === "jade_thunder" ? 0.1 : 0;
     this.arts.reset(snap.selectedMainArt);
+    this.arts.applyRpgLoadout(snap);
+    // Re-sync after applyRpgLoadout so orbiters include extraOrbitSwords
+    this.applyCultivationSnapshot();
 
-    this.director.reset(stageDef.id, snap.calamityLevel, relic === "jade_fortune");
+    this.director.reset(stageDef.id, snap.calamityLevel, relic === "jade_fortune", {
+      runKind,
+      difficulty: snap.difficulty,
+      targetEnemyLevel,
+      secretRealmId,
+      chapterAlreadyCleared: runKind === "campaign" && snap.clearedChapters.includes(stageId),
+      tribulationRealmIndex,
+    });
     this.env.clearInkMap();
     this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
@@ -434,9 +573,11 @@ export class GameEngine {
     this.mode = "playing";
     this.elapsed = 0;
     this.wallElapsed = 0;
-    this.xp = 0;
-    this.level = 1;
-    this.xpNeeded = xpNeededForLevel(1);
+    this.level = snap.playerLevel;
+    this.xp = snap.playerXp;
+    this.xpNeeded = rpgXpForLevel(this.level);
+    this.runLevelsGained = 0;
+    this.notifiedRealmCap = false;
     this.hitstopTimer = 0;
     this.hitstopCooldown = 0;
     this.ascended = false;
@@ -455,39 +596,109 @@ export class GameEngine {
     this.levelUpBurstTimer = 0;
     this.preModalFormTier = this.player.formTier;
     this.syncPlayerForm(0, true);
-    this.showNotice(
-      `${stageDef.name} · ${stageDef.mechanicName}${snap.calamityLevel > 0 ? ` · 第${snap.calamityLevel}劫` : ""}`,
-      3.2
-    );
 
-    const worldHp =
-      stageDef.world === "divine"
-        ? 1.62
-        : stageDef.world === "immortal"
-          ? 1.38
-          : stageDef.world === "demon"
-            ? 1.22
-            : 1.0;
-    const worldDmg =
-      stageDef.world === "divine"
-        ? 1.32
-        : stageDef.world === "immortal"
-          ? 1.2
-          : stageDef.world === "demon"
-            ? 1.12
-            : 1.0;
-    // Serene opening ring of crows
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      this.horde.spawnMonster(
-        "crow",
-        Math.cos(a) * 14,
-        Math.sin(a) * 14,
-        0.9 * worldHp * (1 + snap.calamityLevel * 0.18),
-        0.85 * worldDmg * (1 + snap.calamityLevel * 0.11)
-      );
+    const diffDef = DIFFICULTIES_DATA[snap.difficulty];
+    if (runKind === "secret_realm" && secretRealmId) {
+      const sDef = SECRET_REALMS_DATA[secretRealmId];
+      this.showNotice(`试炼秘境 · ${sDef.name}（第${snap.secretRealmTier}层 · ${diffDef.short}）`, 3.2);
+    } else if (runKind === "tribulation") {
+      const nextR = RPG_REALMS_DATA[Math.min(RPG_REALMS_DATA.length - 1, (tribulationRealmIndex ?? 0) + 1)];
+      this.showNotice(`渡劫破境 · 斩破「${nextR.tribBossName}」晋升「${nextR.name}」`, 3.6);
+    } else {
+      const ch = getChapterByStage(stageId);
+      this.showNotice(`${ch.title} · ${stageDef.name}（${diffDef.short}）`, 3.2);
+    }
+
+    if (runKind !== "tribulation") {
+      const mults = this.director.getEnemyMultipliers();
+      const ringCount = runKind === "secret_realm" ? 14 : 8;
+      for (let i = 0; i < ringCount; i++) {
+        const a = (i / ringCount) * Math.PI * 2;
+        this.horde.spawnMonster(
+          "crow",
+          Math.cos(a) * 14,
+          Math.sin(a) * 14,
+          0.9 * mults.hpMult,
+          0.85 * mults.dmgMult
+        );
+      }
     }
     this.pushHud();
+  }
+
+  castTreasure(slotIdx: 0 | 1): boolean {
+    if (this.mode !== "playing") return false;
+    const ok = this.loot.castTreasure(
+      slotIdx,
+      this.save.snapshot,
+      this.player,
+      this.horde,
+      this.arts,
+      this.director,
+      this.buildCombatCb(),
+      this.buildLootCb(),
+      this.sceneMgr,
+      this.synth
+    );
+    if (ok) this.pushHud();
+    return ok;
+  }
+
+  summonChapterBoss(force = false): boolean {
+    if (this.mode !== "playing") return false;
+    const ok = this.director.summonChapterBoss(this.player, force);
+    if (ok) {
+      this.synth.playBreakthrough();
+      this.showNotice(`讨伐钟鸣 · ${this.director.tribulation.bossName}降临！`, 2.8);
+      this.pushHud();
+    }
+    return ok;
+  }
+
+  extractRun(): void {
+    if (this.mode !== "playing" && this.mode !== "paused") return;
+    this.loot.vacuumAll(this.save.snapshot, this.buildLootCb());
+    if (this.director.runKind === "secret_realm") {
+      this.save.recordSecretWave(this.director.secretRealmId, this.director.secretWave);
+    }
+    this.synth.playBreakthrough();
+    this.finishRun("victory");
+  }
+
+  private buildLootCb(): LootCallbacks {
+    return {
+      onEquipCollected: (item, autoSalvaged, stones, iron) => {
+        if (autoSalvaged) {
+          this.save.addCurrency("stones", stones);
+          this.save.addCurrency("iron", iron);
+        } else {
+          this.save.addEquipmentToBag(item);
+          this.showNotice(`拾得 ${EQUIP_RARITY_META[item.rarity].name} · ${item.name}`, 2.0);
+          this.synth.playPickup();
+        }
+      },
+      onTomeCollected: (artId, _already, _stones) => {
+        const res = this.save.learnOrUnlockArt(artId, true);
+        this.showNotice(
+          res.isNew ? `领悟秘籍 · 《${ARTS_DATA[artId].name}》！` : `重复秘籍 · 化灵石 +45`,
+          2.6
+        );
+        this.synth.playBreakthrough();
+      },
+      onTreasureCollected: (tid) => {
+        const res = this.save.unlockOrStarUpTreasure(tid, true);
+        this.showNotice(
+          res.isNew ? `获本命法宝 · 「${TREASURES_DATA[tid].name}」！` : `法宝同源 · 凝灵粹 +${res.essenceGained}`,
+          3.0
+        );
+        this.synth.playBreakthrough();
+      },
+      onCurrencyCollected: (kind, amount) => {
+        this.save.addCurrency(kind, amount);
+        this.synth.playPickup();
+      },
+      onNotice: (txt, dur) => this.showNotice(txt, dur),
+    };
   }
 
   returnToMenu(): void {
@@ -496,6 +707,7 @@ export class GameEngine {
     this.player.levelUpBurst = 0;
     this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
+    this.applyCultivationSnapshot();
     this.syncPlayerForm(0, true);
     this.pushHud();
   }
@@ -518,6 +730,195 @@ export class GameEngine {
     this.pushHud();
   }
 
+  setDifficulty(diff: DifficultyId): void {
+    this.save.setDifficulty(diff);
+    this.director.difficulty = diff;
+    this.applyCultivationSnapshot();
+    this.showNotice(`难度切换 · ${DIFFICULTIES_DATA[diff].name}`, 2.0);
+    this.pushHud();
+  }
+
+  setRunMode(mode: "campaign" | "secret_realm"): void {
+    this.save.setRunMode(mode);
+    if (mode === "secret_realm") {
+      const sDef = SECRET_REALMS_DATA[this.save.snapshot.selectedSecretRealm];
+      this.env.setStage(getStageDef(sDef.biomeStage));
+    } else {
+      this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
+    }
+    this.pushHud();
+  }
+
+  selectSecretRealm(id: SecretRealmId): void {
+    this.save.selectSecretRealm(id);
+    const sDef = SECRET_REALMS_DATA[id];
+    const stageDef = getStageDef(sDef.biomeStage);
+    this.env.setStage(stageDef);
+    this.player.stageRimStyle = stageDef.rimStyle;
+    this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
+    this.horde.stageRimStyle = stageDef.rimStyle;
+    this.synth.setStageMode(stageDef.id);
+    this.pushHud();
+  }
+
+  setSecretRealmTier(tier: number): void {
+    this.save.setSecretRealmTier(tier);
+    this.pushHud();
+  }
+
+  equipItem(uid: string): boolean {
+    const ok = this.save.equipItem(uid);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.synth.playPickup();
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  equipBestAll(): number {
+    const n = this.save.equipBestAll();
+    if (n > 0) {
+      this.applyCultivationSnapshot();
+      this.synth.playPickup();
+      this.showNotice(`一键换装 · 替换 ${n} 件更强神装`, 2.0);
+    }
+    this.pushHud();
+    return n;
+  }
+
+  salvageItem(uid: string): { stones: number; iron: number } {
+    const res = this.save.salvageItem(uid);
+    if (res.stones > 0) this.synth.playPickup();
+    this.pushHud();
+    return res;
+  }
+
+  salvageByMaxRarity(maxRarity: "common" | "spirit" | "treasure"): void {
+    const res = this.save.salvageByMaxRarity(maxRarity);
+    if (res.count > 0) {
+      this.synth.playPickup();
+      this.showNotice(`分解 ${res.count} 件 · 灵石 +${res.stones} · 玄铁 +${res.iron}`, 2.4);
+    }
+    this.pushHud();
+  }
+
+  setAutoSalvage(rarity: AutoSalvageRarity): void {
+    this.save.setAutoSalvage(rarity);
+    this.pushHud();
+  }
+
+  enhanceSlot(slot: EquipSlot): boolean {
+    const ok = this.save.enhanceSlot(slot);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.synth.playBreakthrough();
+      this.showNotice(`炼器强化 · ${EQUIP_SLOT_META[slot].name} +${this.save.snapshot.equipEnhanceLevels[slot]}`, 1.8);
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  reforgeEquippedSlot(slot: EquipSlot): boolean {
+    const ok = this.save.reforgeEquippedSlot(slot);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.synth.playIntentFull();
+      this.showNotice(`洗炼重铸 · ${EQUIP_SLOT_META[slot].name}词条已焕新`, 1.8);
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  learnOrUnlockArt(artId: ArtId): boolean {
+    const res = this.save.learnOrUnlockArt(artId, false);
+    if (res.ok && res.isNew) {
+      this.arts.applyRpgLoadout(this.save.snapshot);
+      this.applyCultivationSnapshot();
+      this.synth.playBreakthrough();
+      this.showNotice(`参悟神通 · 《${ARTS_DATA[artId].name}》`, 2.2);
+    }
+    this.pushHud();
+    return res.ok;
+  }
+
+  upgradeArt(artId: ArtId): boolean {
+    const ok = this.save.upgradeArt(artId);
+    if (ok) {
+      this.arts.applyRpgLoadout(this.save.snapshot);
+      this.applyCultivationSnapshot();
+      this.synth.playPickup();
+      this.showNotice(`神通精进 · 《${ARTS_DATA[artId].name}》Lv.${this.save.snapshot.learnedArts[artId]}`, 1.8);
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  toggleEquipArt(artId: ArtId): boolean {
+    const ok = this.save.toggleEquipArt(artId);
+    if (ok) {
+      this.arts.applyRpgLoadout(this.save.snapshot);
+      this.applyCultivationSnapshot();
+      this.synth.playPickup();
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  refineTreasure(id: TreasureId): boolean {
+    const ok = this.save.refineTreasure(id);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.synth.playBreakthrough();
+      this.showNotice(`法宝升星 · 「${TREASURES_DATA[id].name}」${this.save.snapshot.unlockedTreasures[id]}★`, 2.2);
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  equipTreasure(id: TreasureId, slotIdx: 0 | 1): boolean {
+    const ok = this.save.equipTreasure(id, slotIdx);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.synth.playPickup();
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  pillBreakthroughRealm(): boolean {
+    const curRealm = RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex];
+    if (this.save.snapshot.playerLevel < curRealm.levelCap) return false;
+    const ok = this.save.completeRealmBreakthrough(true);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      const tierUp = this.syncPlayerForm(0, true);
+      this.triggerAscensionVfx(true, tierUp ? this.player.formName : undefined);
+      this.synth.playBreakthrough();
+      const newR = RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex];
+      this.showNotice(`服丹破境 · 晋升「${newR.name}」（上限 Lv.${newR.levelCap}）`, 3.4);
+    }
+    this.pushHud();
+    return ok;
+  }
+
+  exportSaveCode(): string {
+    return this.save.exportSaveCode();
+  }
+
+  importSaveCode(code: string): boolean {
+    const ok = this.save.importSaveCode(code);
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.arts.applyRpgLoadout(this.save.snapshot);
+      this.syncPlayerForm(0, true);
+      this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
+      this.showNotice("存档导入成功！", 2.4);
+      this.pushHud();
+    }
+    return ok;
+  }
+
   setCalamityLevel(level: number): void {
     this.save.setCalamityLevel(level);
     this.pushHud();
@@ -525,6 +926,7 @@ export class GameEngine {
 
   selectStage(stage: StageId): void {
     if (this.save.selectStage(stage)) {
+      this.save.setRunMode("campaign");
       const def = getStageDef(stage);
       this.env.setStage(def);
       this.player.stageRimStyle = def.rimStyle;
@@ -552,7 +954,8 @@ export class GameEngine {
 
   selectMainArt(artId: ArtId): void {
     if (this.save.selectMainArt(artId)) {
-      this.arts.reset(artId);
+      this.arts.applyRpgLoadout(this.save.snapshot);
+      this.applyCultivationSnapshot();
       this.syncPlayerForm(0, true);
       this.pushHud();
     }
@@ -567,13 +970,19 @@ export class GameEngine {
   }
 
   selectRoot(root: RootId): void {
-    if (this.save.selectRoot(root)) this.pushHud();
+    if (this.save.selectRoot(root)) {
+      this.applyCultivationSnapshot();
+      this.pushHud();
+    }
   }
 
   upgradeRoot(root: RootId): boolean {
     const def = getRootDef(root);
     const ok = this.save.upgradeRoot(root, def.costs);
-    if (ok) this.synth.playPickup();
+    if (ok) {
+      this.applyCultivationSnapshot();
+      this.synth.playPickup();
+    }
     this.pushHud();
     return ok;
   }
@@ -596,7 +1005,7 @@ export class GameEngine {
     this.applyCultivationSnapshot();
     this.syncPlayerForm(0, true);
     if (refund > 0) {
-      this.showNotice(`散功重修 · 无损返还 ${refund} 剑魄`, 2.6);
+      this.showNotice(`散功重修 · 无损返还 ${refund} 灵石`, 2.6);
       this.synth.playBreakthrough();
     }
     this.pushHud();
@@ -619,23 +1028,26 @@ export class GameEngine {
       const picked = this.encounterChoices[index];
       if (!picked) return;
       if (picked.id === "blood_temper") {
-        this.player.hp = Math.max(1, this.player.hp * 0.75);
-        const upgradedName = this.arts.upgradeRandomOwnedArtByTwo();
-        if (upgradedName) {
-          this.showNotice(`以血饲剑 · ${upgradedName} 连升二重！`, 3.2);
-        } else {
-          this.arts.runDamageBonus += 0.12;
-          this.showNotice("以血饲剑 · 圆满全伤 +12%！", 3.2);
-        }
-      } else if (picked.id === "stele_rubbing") {
         this.player.grantFullIntent();
+        this.arts.runDamageBonus += 0.25;
+        const item = generateEquipmentDrop(
+          this.director.targetEnemyLevel + 1,
+          DIFFICULTIES_DATA[this.director.difficulty].rarityBonus + 0.35,
+          { guaranteedMin: "epic" }
+        );
+        this.save.addEquipmentToBag(item);
+        this.loot.addHighlight(`【${EQUIP_RARITY_META[item.rarity].name}】${item.name}`, EQUIP_RARITY_META[item.rarity].color);
+        this.showNotice(`以血饲剑 · 全伤+25% · 得「${item.name}」`, 3.2);
+      } else if (picked.id === "stele_rubbing") {
+        this.loot.xpShrineMult += 0.35;
         this.arts.runDamageBonus += 0.18;
-        this.showNotice("古碑拓印 · 剑意圆满且全伤 +18%", 3.2);
+        this.save.addCurrency("dao", 1);
+        this.showNotice("古碑拓印 · 经验+35% · 全伤+18% · 悟道点+1", 3.2);
       } else {
-        this.player.applyMaxHpBonus(this.player.maxHp + 35);
-        this.player.heal(45);
-        this.save.addSouls(30);
-        this.showNotice("丹鼎余温 · 道心 +35 · 剑魄 +30", 3.2);
+        this.player.heal(this.player.maxHp * 0.6);
+        this.save.addCurrency("pills", 1);
+        this.save.addCurrency("stones", 120);
+        this.showNotice("丹鼎余温 · 回春60% · 破境丹+1 · 灵石+120", 3.2);
       }
       this.synth.playBreakthrough();
       this.triggerAscensionVfx(false);
@@ -699,6 +1111,10 @@ export class GameEngine {
       payload.isElite && (gourdLv >= 4 || Math.random() < 0.45 + gourdLv * 0.14);
     this.horde.spawnOrb(payload.x, payload.z, payload.xpValue, dropHeal ? 32 + gourdLv * 8 : 0);
 
+    // Life on kill from gear & Asura Banner treasure
+    const lok = this.currentLifeOnKill + (this.loot.asuraBannerTimer > 0 ? 3.5 : 0);
+    if (lok > 0) this.player.heal(lok);
+
     if (payload.isElite) {
       this.elitesKilled += 1;
       this.synth.playArmorBreak();
@@ -717,6 +1133,26 @@ export class GameEngine {
 
     if (Math.random() < 0.52) {
       this.env.paintSplatter(payload.x, payload.z, 1.65, "rgba(22,26,28,0.34)");
+    }
+
+    this.loot.onMonsterKilled(
+      payload,
+      this.save.snapshot,
+      this.director.runKind,
+      this.director.targetEnemyLevel,
+      this.director.difficulty,
+      this.director.secretRealmId,
+      this.lastRpgLootLuck
+    );
+    if (this.mode === "playing") {
+      this.director.onMonsterKilledProgress(
+        payload.isElite,
+        payload.x,
+        payload.z,
+        this.player,
+        this.horde,
+        this.buildDirectorCb()
+      );
     }
     this.arts.onMonsterKilledExtra(payload, this.player, this.horde, this.buildCombatCb());
   };
@@ -779,6 +1215,7 @@ export class GameEngine {
       onBossDamage: (amount: number, school: SchoolId, source: DamageSourceId = this.arts.mainArtId) => {
         const t = this.director.tribulation;
         if (t.active && t.bossKind !== "none") {
+          const scaledAmt = amount * this.arts.getSchoolDamageMult(school);
           const dx = t.bossX - this.player.x;
           const dz = t.bossZ - this.player.z;
           const d = Math.hypot(dx, dz) || 1;
@@ -807,9 +1244,8 @@ export class GameEngine {
             true
           );
           this.synth.registerHit(school, true);
-          // Record before damageBoss because killing the boss synchronously triggers finishRun("victory")
-          const actualBossDmg = Math.max(0, Math.min(t.bossHp, amount));
-          const bossWillDie = t.bossHp - amount <= 0;
+          const actualBossDmg = Math.max(0, Math.min(t.bossHp, scaledAmt));
+          const bossWillDie = t.bossHp - scaledAmt <= 0;
           if (actualBossDmg >= 1 && this.mode === "playing") {
             this.combatText.spawn(
               t.bossX,
@@ -823,7 +1259,7 @@ export class GameEngine {
             );
           }
           this.recordDamageStat(source, actualBossDmg, bossWillDie);
-          this.director.damageBoss(amount, this.buildDirectorCb(), dx);
+          this.director.damageBoss(scaledAmt, this.buildDirectorCb(), dx);
         }
       },
       onShockwave: (x: number, z: number, amp: number) => {
@@ -916,8 +1352,38 @@ export class GameEngine {
       onVictory: () => {
         this.ascended = true;
         this.save.unlockRealm("ascension");
+        this.loot.onBossKilled(
+          this.player.x,
+          this.player.z,
+          this.save.snapshot,
+          this.director.targetEnemyLevel,
+          this.director.difficulty,
+          this.director.secretRealmId,
+          this.director.runKind,
+          this.lastRpgLootLuck,
+          true,
+          this.buildLootCb()
+        );
+        this.loot.vacuumAll(this.save.snapshot, this.buildLootCb());
         this.synth.playBreakthrough();
         this.finishRun("victory");
+      },
+      onSecretWaveBossKilled: (bx: number, bz: number, wave: number) => {
+        this.save.recordSecretWave(this.director.secretRealmId, wave);
+        this.player.heal(this.player.maxHp * 0.35);
+        this.loot.onBossKilled(
+          bx,
+          bz,
+          this.save.snapshot,
+          this.director.targetEnemyLevel,
+          this.director.difficulty,
+          this.director.secretRealmId,
+          "secret_realm",
+          this.lastRpgLootLuck,
+          false,
+          this.buildLootCb()
+        );
+        this.synth.playBreakthrough();
       },
       onFrostBurst: (x: number, z: number) => {
         this.synth.playUnsheathe(true);
@@ -1015,6 +1481,24 @@ export class GameEngine {
         level = 1;
         maxLevel = 1;
         color = "#7C5C0D";
+      } else if (id === "treasure_skill" || id in TREASURES_DATA) {
+        const tid = id as TreasureId;
+        const tDef = TREASURES_DATA[tid];
+        if (tDef) {
+          name = tDef.name;
+          school = tDef.school;
+          kind = "treasure";
+          level = this.save.snapshot.unlockedTreasures[tid] ?? 1;
+          maxLevel = 5;
+          color = tDef.color;
+        } else {
+          name = "本命法宝";
+          school = "array";
+          kind = "treasure";
+          level = 1;
+          maxLevel = 5;
+          color = "#C59B27";
+        }
       } else {
         const fusion = FUSION_RECIPES.find((r) => r.id === id);
         if (fusion) {
@@ -1072,23 +1556,56 @@ export class GameEngine {
 
   private finishRun(outcome: "victory" | "defeat"): void {
     if (this.mode === "victory" || this.mode === "defeat") return;
-    const realmInfo = getRealmAtTime(this.elapsed, this.save.snapshot.paceMode, outcome === "victory");
+    if (outcome === "victory") {
+      this.loot.vacuumAll(this.save.snapshot, this.buildLootCb());
+    }
+    const stageDef = getStageDef(this.director.stageId);
+    const chapter = getChapterByStage(stageDef.id);
     const primarySchool = this.arts.getPrimarySchool();
     const fusions = Array.from(this.arts.fusions);
-    const realmIdx = ["qi", "foundation", "core", "nascent", "ascension"].indexOf(realmInfo.realm.id);
-    const stageDef = getStageDef(this.director.stageId);
-    const calamityMult = 1 + this.director.calamityLevel * 0.18;
+    const diffDef = DIFFICULTIES_DATA[this.director.difficulty];
     const fortuneMult = this.save.snapshot.selectedRelic === "jade_fortune" ? 1.25 : 1.0;
+
+    let firstClearRewardText: string | undefined;
+    let nextStageId: StageId | null | undefined;
+    let ascendedRealmName: string | undefined;
+
+    if (outcome === "victory") {
+      if (this.director.runKind === "campaign") {
+        const clearRes = this.save.markChapterCleared(stageDef.id);
+        firstClearRewardText = clearRes.firstClear ? clearRes.rewardText : undefined;
+        nextStageId = clearRes.nextStageId;
+      } else if (this.director.runKind === "tribulation") {
+        const promoted = this.save.completeRealmBreakthrough(false);
+        if (promoted) {
+          this.applyCultivationSnapshot();
+          this.syncPlayerForm(0, true);
+          ascendedRealmName = RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex].name;
+        }
+      } else if (this.director.runKind === "secret_realm") {
+        this.save.recordSecretWave(this.director.secretRealmId, this.director.secretWave);
+      }
+    }
+
     const soulsEarned = Math.floor(
       Math.max(
-        15,
-        this.horde.totalKills * 0.22 + realmIdx * 32 + fusions.length * 45 + (outcome === "victory" ? 120 : 0)
+        18,
+        this.horde.totalKills * 0.45 +
+          this.director.targetEnemyLevel * 1.8 +
+          fusions.length * 35 +
+          (outcome === "victory" ? 80 : 0)
       ) *
-        stageDef.soulMult *
-        calamityMult *
+        diffDef.dropRateMult *
         fortuneMult
     );
     const { skillStats, metrics } = this.buildRunStats();
+    const curRealmDef = RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex];
+    const placeName =
+      this.director.runKind === "secret_realm"
+        ? SECRET_REALMS_DATA[this.director.secretRealmId].name
+        : this.director.runKind === "tribulation"
+          ? `天劫 · ${curRealmDef.name}`
+          : stageDef.name;
 
     const record: VerdictRecord = {
       id: `${Date.now()}`,
@@ -1096,10 +1613,10 @@ export class GameEngine {
       outcome,
       paceMode: this.save.snapshot.paceMode,
       stageId: stageDef.id,
-      stageName: stageDef.name,
+      stageName: placeName,
       mainArtId: this.arts.mainArtId,
       mainArtName: ARTS_DATA[this.arts.mainArtId].name,
-      realmName: outcome === "victory" ? "化神飞升" : realmInfo.realm.name,
+      realmName: `${curRealmDef.name} Lv.${this.save.snapshot.playerLevel}`,
       elapsed: Math.max(this.wallElapsed, this.elapsed),
       kills: this.horde.totalKills,
       rootName: getRootDef(this.player.root).name,
@@ -1109,12 +1626,21 @@ export class GameEngine {
       calamityLevel: this.director.calamityLevel,
       poem: generateVerdictPoem(
         outcome,
-        outcome === "victory" ? "ascension" : realmInfo.realm.id,
+        outcome === "victory" ? "ascension" : "core",
         primarySchool,
         this.horde.totalKills + Math.floor(this.elapsed)
       ),
       skillStats,
       metrics,
+      runKind: this.director.runKind,
+      difficulty: this.director.difficulty,
+      chapterNum: this.director.runKind === "campaign" ? chapter.chapterNum : undefined,
+      secretWave: this.director.runKind === "secret_realm" ? this.director.secretWave : undefined,
+      levelsGained: this.runLevelsGained,
+      lootHighlights: [...this.loot.runLoot.highlights],
+      firstClearRewardText,
+      nextStageId,
+      ascendedRealmName,
     };
 
     this.latestVerdict = record;
@@ -1173,7 +1699,7 @@ export class GameEngine {
         this.mode === "menu",
         bossActive
       );
-      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director);
+      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
       this.entities.update(
         this.ambientElapsed,
         this.player,
@@ -1192,7 +1718,8 @@ export class GameEngine {
         this.director,
         this.horde,
         this.sceneMgr.cameraRight,
-        this.sceneMgr.cameraUp
+        this.sceneMgr.cameraUp,
+        this.loot.groundLoot
       );
       this.combatText.updateAndRender(0, this.sceneMgr.camera, false);
       return;
@@ -1212,7 +1739,7 @@ export class GameEngine {
         false,
         bossActive
       );
-      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director);
+      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
       this.entities.update(
         this.ambientElapsed,
         this.player,
@@ -1231,9 +1758,10 @@ export class GameEngine {
         this.director,
         this.horde,
         this.sceneMgr.cameraRight,
-        this.sceneMgr.cameraUp
+        this.sceneMgr.cameraUp,
+        this.loot.groundLoot
       );
-      this.combatText.updateAndRender(dt * 0.45, this.sceneMgr.camera, this.mode === "playing");
+      this.combatText.updateAndRender(dt * 0.45, this.sceneMgr.camera, this.mode === "playing", this.loot.groundLoot);
       return;
     }
 
@@ -1285,8 +1813,11 @@ export class GameEngine {
 
     const combatCb = this.buildCombatCb();
     const directorCb = this.buildDirectorCb();
+    this.player.treasureInvuln = this.loot.isInvulnerableFromTreasure;
     this.arts.auraDmgMult =
-      (this.player.lavaBuffTimer > 0 ? 1.25 : 1.0) * (this.player.chaosLawBonus ? 1.25 : 1.0);
+      (this.player.lavaBuffTimer > 0 ? 1.25 : 1.0) *
+      (this.player.chaosLawBonus ? 1.25 : 1.0) *
+      this.loot.treasureAuraDmgMult;
 
     if (dashedThisTick) {
       this.arts.onDashTrail(this.player.x, this.player.z, this.player, this.horde, combatCb);
@@ -1330,6 +1861,8 @@ export class GameEngine {
     const medRadius = this.player.getMeditationRadius(qiankunLv, hasStarry);
     const magnetRadius = this.player.getMagnetRadius(qiankunLv, hasStarry);
 
+    this.loot.update(dt, this.player, this.save.snapshot, this.lastRpgCdCut, magnetRadius, this.buildLootCb());
+
     this.horde.update(
       dt,
       this.player.x,
@@ -1343,12 +1876,38 @@ export class GameEngine {
           this.player.heal(heal * this.player.cultivation.pillHealMult);
           this.showNotice("吞服灵丹 · 道心微愈", 1.5);
         } else {
-          const paceXpMult = this.save.snapshot.paceMode === "condensed" ? 1.48 : 1.0;
-          this.xp +=
+          const diffXp = DIFFICULTIES_DATA[this.director.difficulty].xpMult;
+          const secretXp =
+            this.director.runKind === "secret_realm"
+              ? SECRET_REALMS_DATA[this.director.secretRealmId].xpMult *
+                getSecretTierDef(this.save.snapshot.secretRealmTier).rewardMult
+              : 1.0;
+          const gainedXp =
             val *
             this.arts.getXpMultiplier() *
-            paceXpMult *
+            this.lastRpgXpMult *
+            diffXp *
+            secretXp *
+            this.loot.xpShrineMult *
             (this.player.chaosLawBonus ? 1.2 : 1.0);
+          const res = this.save.addXp(gainedXp);
+          this.level = this.save.snapshot.playerLevel;
+          this.xp = this.save.snapshot.playerXp;
+          this.xpNeeded = rpgXpForLevel(this.level);
+          if (res.levelsGained > 0) {
+            this.runLevelsGained += res.levelsGained;
+            this.applyCultivationSnapshot();
+            this.player.heal(this.player.maxHp * 0.35);
+            const tierUp = this.syncPlayerForm(0, false);
+            this.triggerAscensionVfx(tierUp, tierUp ? this.player.formName : undefined);
+            this.synth.playLevelUp();
+            if (!tierUp) {
+              this.showNotice(`修为精进 · 升至 Lv.${this.level}（悟道点 +${res.levelsGained}）`, 2.4);
+            }
+          } else if (res.hitRealmCap && !this.notifiedRealmCap) {
+            this.notifiedRealmCap = true;
+            this.showNotice("境界已臻圆满 · 回洞府「渡劫破境」解锁更高上限！", 3.6);
+          }
           if (Math.random() < 0.25) this.synth.playPickup();
         }
       },
@@ -1385,7 +1944,7 @@ export class GameEngine {
       false,
       bossActive
     );
-    this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director);
+    this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
     this.entities.update(
       this.ambientElapsed,
       this.player,
@@ -1404,20 +1963,15 @@ export class GameEngine {
       this.director,
       this.horde,
       this.sceneMgr.cameraRight,
-      this.sceneMgr.cameraUp
+      this.sceneMgr.cameraUp,
+      this.loot.groundLoot
     );
 
     if (this.pendingBiasLevelup && this.mode === "playing") {
       this.pendingBiasLevelup = false;
       this.openLevelUp(true);
-    } else if (this.xp >= this.xpNeeded && this.mode === "playing") {
-      this.xp -= this.xpNeeded;
-      this.level += 1;
-      this.xpNeeded = xpNeededForLevel(this.level);
-      this.player.applyMaxHpBonus(this.player.maxHp + this.player.cultivation.hpPerLevel);
-      this.openLevelUp(false);
     }
-    this.combatText.updateAndRender(dt, this.sceneMgr.camera, this.mode === "playing");
+    this.combatText.updateAndRender(dt, this.sceneMgr.camera, this.mode === "playing", this.loot.groundLoot);
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.08) {
@@ -1524,6 +2078,37 @@ export class GameEngine {
       cultivationTitle: this.player.cultivation.realmTitle,
       cultivationRank: this.player.cultivation.totalRanks,
       latestVerdict: this.latestVerdict,
+      difficulty: this.mode === "menu" ? this.save.snapshot.difficulty : this.director.difficulty,
+      difficultyName: DIFFICULTIES_DATA[this.mode === "menu" ? this.save.snapshot.difficulty : this.director.difficulty].name,
+      runKind: this.director.runKind,
+      rpgRealmIndex: this.save.snapshot.rpgRealmIndex,
+      rpgRealmName: RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex].name,
+      subjugationPct: this.director.subjugationPct,
+      bossReadyToSummon: this.director.bossReadyToSummon,
+      secretRealmName: SECRET_REALMS_DATA[this.director.secretRealmId].name,
+      secretWave: this.director.secretWave,
+      secretXpMult:
+        SECRET_REALMS_DATA[this.director.secretRealmId].xpMult *
+        getSecretTierDef(this.save.snapshot.secretRealmTier).rewardMult,
+      equippedTreasures: ([0, 1] as const).map((idx) => {
+        const tid = this.save.snapshot.equippedTreasures[idx];
+        if (!tid) return null;
+        const d = TREASURES_DATA[tid];
+        return {
+          id: tid,
+          name: d.name,
+          color: d.color,
+          stars: this.save.snapshot.unlockedTreasures[tid] ?? 1,
+          cdLeft: this.loot.treasureCooldowns[idx],
+          cdMax: this.loot.treasureMaxCooldowns[idx],
+          keyLabel: idx === 0 ? "E" : "Q",
+        };
+      }),
+      runLootSummary: {
+        ...this.loot.runLoot,
+        highlights: [...this.loot.runLoot.highlights],
+      },
+      combatPower: this.lastRpgCombatPower,
       compass: {
         realmId: realmInfo.realm.id,
         world: stageDef.world,
@@ -1664,6 +2249,34 @@ export class GameEngine {
         combatPopups: this.combatText.totalCount,
         playerActionPose: this.entities.currentActionPose,
       },
+      v5: {
+        difficulty: this.mode === "menu" ? this.save.snapshot.difficulty : this.director.difficulty,
+        runKind: this.director.runKind,
+        playerLevel: this.save.snapshot.playerLevel,
+        rpgRealmIndex: this.save.snapshot.rpgRealmIndex,
+        rpgRealmName: RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex].name,
+        combatPower: this.lastRpgCombatPower,
+        atk: this.lastRpgAtk,
+        def: this.lastRpgDef,
+        critRate: Number(this.lastRpgCritRate.toFixed(3)),
+        groundLootCount: this.loot.activeLootCount,
+        inventoryCount: this.save.snapshot.inventory.length,
+        equippedCount: Object.values(this.save.snapshot.equippedGear).filter(Boolean).length,
+        learnedArtsCount: Object.keys(this.save.snapshot.learnedArts).length,
+        equippedTreasures: [...this.save.snapshot.equippedTreasures],
+        treasureCooldowns: [
+          Number(this.loot.treasureCooldowns[0].toFixed(2)),
+          Number(this.loot.treasureCooldowns[1].toFixed(2)),
+        ],
+        subjugationPct: Number(this.director.subjugationPct.toFixed(3)),
+        bossReadyToSummon: this.director.bossReadyToSummon,
+        secretWave: this.director.secretWave,
+        daoPoints: this.save.snapshot.daoPoints,
+        refineIron: this.save.snapshot.refineIron,
+        breakthroughPills: this.save.snapshot.breakthroughPills,
+        treasureEssence: this.save.snapshot.treasureEssence,
+        clearedChaptersCount: this.save.snapshot.clearedChapters.length,
+      },
     };
   }
 
@@ -1733,23 +2346,27 @@ export class GameEngine {
   }
 
   debugSpawnArchetypes(): void {
-    this.horde.spawnMonster("ink_archer", this.player.x + 11.5, this.player.z - 2, 3.0, 0.8);
-    this.horde.spawnMonster("lunge_wolf", this.player.x - 6.6, this.player.z + 1.5, 4.5, 0.8);
-    this.horde.spawnMonster("banner_monk", this.player.x + 5, this.player.z - 8, 2.5, 0.8);
+    const mScale = Math.max(1, this.arts.rpgPowerMult);
+    const ai = this.horde.spawnMonster("ink_archer", this.player.x + 11.5, this.player.z - 2, 12 * mScale, 0.8);
+    if (ai >= 0) this.horde.monsters[ai].aiTimer = 0.35;
+    const wi = this.horde.spawnMonster("lunge_wolf", this.player.x - 6.6, this.player.z + 1.5, 18 * mScale, 0.8);
+    if (wi >= 0) this.horde.monsters[wi].aiTimer = 0.35;
+    this.horde.spawnMonster("banner_monk", this.player.x + 5, this.player.z - 8, 12 * mScale, 0.8);
     this.pushHud();
   }
 
   debugSpawnNewBestiary(): void {
     const px = this.player.x;
     const pz = this.player.z;
+    const hpM = 8.0 * Math.max(1, this.arts.rpgPowerMult);
     // Semi-circle close showcase framing all 6 brand-new Song-Yuan sprites cleanly around player!
-    this.horde.spawnMonster("ink_archer", px - 7.8, pz - 3.6, 8.0, 0.2);
-    this.horde.spawnMonster("bamboo_mantis", px - 4.2, pz - 6.2, 8.0, 0.2);
-    this.horde.spawnMonster("sword_wraith", px + 0.0, pz - 6.8, 8.0, 0.2);
-    this.horde.spawnMonster("frost_toad", px + 4.4, pz - 6.0, 8.0, 0.2);
-    this.horde.spawnMonster("shield_guard", px + 7.8, pz - 3.2, 8.0, 0.2);
-    this.horde.spawnMonster("ember_imp", px - 3.8, pz + 3.0, 8.0, 0.2);
-    this.horde.spawnMonster("ember_imp", px + 3.8, pz + 2.8, 8.0, 0.2);
+    this.horde.spawnMonster("ink_archer", px - 7.8, pz - 3.6, hpM, 0.2);
+    this.horde.spawnMonster("bamboo_mantis", px - 4.2, pz - 6.2, hpM, 0.2);
+    this.horde.spawnMonster("sword_wraith", px + 0.0, pz - 6.8, hpM, 0.2);
+    this.horde.spawnMonster("frost_toad", px + 4.4, pz - 6.0, hpM, 0.2);
+    this.horde.spawnMonster("shield_guard", px + 7.8, pz - 3.2, hpM, 0.2);
+    this.horde.spawnMonster("ember_imp", px - 3.8, pz + 3.0, hpM, 0.2);
+    this.horde.spawnMonster("ember_imp", px + 3.8, pz + 2.8, hpM, 0.2);
     this.pushHud();
   }
 
@@ -1764,6 +2381,8 @@ export class GameEngine {
     this.director.reset("terrace");
     this.arts.reset("qiankun_disc");
     this.player.reset("sword_mind", 1, computeCultivationBonuses());
+    this.horde.critRate = 0;
+    this.horde.schoolDmgMult = { sword: 1, array: 1, thunder: 1, fire: 1 };
     this.player.hp = 999;
     const combatCb = this.buildCombatCb();
 
@@ -1843,7 +2462,7 @@ export class GameEngine {
 
   debugFinishBoss(): void {
     if (this.director.tribulation.active && this.director.tribulation.bossKind !== "none") {
-      this.director.damageBoss(999999, this.buildDirectorCb());
+      this.director.damageBoss(this.director.tribulation.bossHp + 999999, this.buildDirectorCb());
       this.pushHud();
     }
   }
@@ -1998,6 +2617,8 @@ export class GameEngine {
         const m = this.horde.monsters[i];
         if (!m.active || m.dissolve > 0) continue;
         if (Math.hypot(m.x - px, m.z - pz) < 12) {
+          m.maxHp = Math.max(m.maxHp, 5000);
+          m.hp = m.maxHp;
           m.talismanTimer = 0.72;
           m.talismanDmg = 85;
           tagged += 1;
@@ -2096,6 +2717,8 @@ export class GameEngine {
         const m = this.horde.monsters[i];
         if (!m.active || m.dissolve > 0) continue;
         if (Math.hypot(m.x - px, m.z - pz) < 12) {
+          m.maxHp = Math.max(m.maxHp, 5000);
+          m.hp = m.maxHp;
           m.thunderMarks = (marked % 2) + 1;
           m.thunderDecay = 5.0;
           marked += 1;
@@ -2144,8 +2767,10 @@ export class GameEngine {
 
   debugSetPlayerLevel(level: number, triggerBurst = true): void {
     this.level = Math.max(1, Math.floor(level));
+    this.save.snapshot.playerLevel = this.level;
     this.xp = 0;
-    this.xpNeeded = xpNeededForLevel(this.level);
+    this.xpNeeded = rpgXpForLevel(this.level);
+    this.applyCultivationSnapshot();
     const tierIncreased = this.syncPlayerForm(0, true);
     if (triggerBurst) {
       this.triggerAscensionVfx(
@@ -2157,6 +2782,73 @@ export class GameEngine {
       this.player.levelUpBurst = 0;
       if (this.noticeText.startsWith("法相蜕变")) {
         this.noticeTimer = 0;
+      }
+    }
+    this.pushHud();
+  }
+
+  debugSetRpgProfile(opts: {
+    level?: number;
+    realmIndex?: number;
+    unlockAllChapters?: boolean;
+    grantAllArts?: boolean;
+    grantAllTreasures?: boolean;
+    grantSampleGear?: boolean;
+  }): void {
+    this.save.debugSetRpgProfile(opts);
+    this.applyCultivationSnapshot();
+    this.arts.applyRpgLoadout(this.save.snapshot);
+    this.level = this.save.snapshot.playerLevel;
+    this.xp = this.save.snapshot.playerXp;
+    this.xpNeeded = rpgXpForLevel(this.level);
+    this.syncPlayerForm(0, true);
+    this.pushHud();
+  }
+
+  debugDropSampleLoot(): void {
+    const px = this.player.x;
+    const pz = this.player.z;
+    const lv = this.director.targetEnemyLevel;
+    const samples: Array<{ rarity: "spirit" | "treasure" | "epic" | "immortal" | "divine"; dx: number; dz: number; kind: "equip" | "tome" | "treasure" | "pills" }> = [
+      { rarity: "divine", dx: -3.8, dz: -2.4, kind: "equip" },
+      { rarity: "immortal", dx: 3.6, dz: -2.8, kind: "equip" },
+      { rarity: "epic", dx: -5.2, dz: 1.5, kind: "tome" },
+      { rarity: "treasure", dx: 4.8, dz: 1.4, kind: "pills" },
+      { rarity: "spirit", dx: 0.2, dz: 3.8, kind: "equip" },
+    ];
+    for (const s of samples) {
+      if (s.kind === "equip") {
+        const it = generateEquipmentDrop(lv, 1.4, { guaranteedMin: s.rarity });
+        const meta = EQUIP_RARITY_META[it.rarity];
+        this.loot.spawnGroundLoot({
+          x: px + s.dx,
+          z: pz + s.dz,
+          kind: "equip",
+          rarity: it.rarity,
+          label: `【${meta.name}】${it.name}`,
+          colorHex: meta.color,
+          equipItem: it,
+        });
+      } else if (s.kind === "tome") {
+        this.loot.spawnGroundLoot({
+          x: px + s.dx,
+          z: pz + s.dz,
+          kind: "tome",
+          rarity: "epic",
+          label: "【秘籍】万剑归流",
+          colorHex: "#9A6BFF",
+          artId: "sword_rain",
+        });
+      } else if (s.kind === "pills") {
+        this.loot.spawnGroundLoot({
+          x: px + s.dx,
+          z: pz + s.dz,
+          kind: "pills",
+          rarity: "immortal",
+          label: "破境丹 ×2",
+          colorHex: "#F0B840",
+          amount: 2,
+        });
       }
     }
     this.pushHud();

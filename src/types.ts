@@ -108,6 +108,114 @@ export type MeridianId =
 
 export type ImmortalFormTier = 0 | 1 | 2 | 3 | 4;
 
+export type DifficultyId = "story" | "normal" | "hard" | "nightmare" | "divine_hell";
+
+export type RunKind = "campaign" | "secret_realm" | "tribulation";
+
+export type SecretRealmId =
+  | "beast_blood_pool"
+  | "sword_vault"
+  | "thunder_forge"
+  | "jade_alchemy"
+  | "chaos_abyss";
+
+export type EquipSlot = "weapon" | "robe" | "helm" | "amulet" | "ring" | "boots";
+
+export type EquipRarity = "common" | "spirit" | "treasure" | "epic" | "immortal" | "divine";
+
+export type AutoSalvageRarity = "none" | "common" | "spirit" | "treasure";
+
+export type EquipAffixType =
+  | "atkPct"
+  | "hpPct"
+  | "defPct"
+  | "critRate"
+  | "critDmg"
+  | "cdCut"
+  | "moveSpd"
+  | "lifeOnKill"
+  | "xpPct"
+  | "intentRate"
+  | "swordDmg"
+  | "arrayDmg"
+  | "thunderDmg"
+  | "fireDmg"
+  | "extraOrbitSword"
+  | "doubleCleave"
+  | "lootLuck";
+
+export interface EquipmentAffix {
+  type: EquipAffixType;
+  value: number;
+  label: string;
+  isSpecial?: boolean;
+}
+
+export interface EquipmentItem {
+  uid: string;
+  slot: EquipSlot;
+  rarity: EquipRarity;
+  name: string;
+  level: number;
+  school?: SchoolId;
+  baseAtk: number;
+  baseHp: number;
+  baseDef: number;
+  affixes: EquipmentAffix[];
+  score: number;
+}
+
+export type TreasureId =
+  | "sword_box"
+  | "devour_gourd"
+  | "heaven_seal"
+  | "asura_banner"
+  | "thunder_drum"
+  | "frost_mirror"
+  | "jade_lotus_seat"
+  | "donghuang_bell"
+  | "zhuxian_scroll"
+  | "hongmeng_pagoda";
+
+export interface GroundLootSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  age: number;
+  magnetized: boolean;
+  kind: "equip" | "tome" | "treasure" | "stones" | "pills" | "iron";
+  rarity: EquipRarity;
+  label: string;
+  colorHex: string;
+  equipItem?: EquipmentItem;
+  artId?: ArtId;
+  treasureId?: TreasureId;
+  amount?: number;
+}
+
+export interface RunLootSummary {
+  equips: number;
+  tomes: number;
+  treasures: number;
+  stones: number;
+  iron: number;
+  pills: number;
+  highlights: Array<{ label: string; color: string }>;
+}
+
+export interface EquippedTreasureHud {
+  id: TreasureId;
+  name: string;
+  color: string;
+  stars: number;
+  cdLeft: number;
+  cdMax: number;
+  keyLabel: "E" | "Q";
+}
+
 export type PlayerActionState = "idle" | "moving" | "meditating" | "dashing" | "cleaving";
 
 export type MonsterKind =
@@ -363,11 +471,22 @@ export interface VerdictRecord {
   poem: string[];
   skillStats?: SkillDamageEntry[];
   metrics?: RunCombatMetrics;
+  runKind?: RunKind;
+  difficulty?: DifficultyId;
+  chapterNum?: number;
+  secretWave?: number;
+  levelsGained?: number;
+  lootHighlights?: Array<{ label: string; color: string }>;
+  firstClearRewardText?: string;
+  nextStageId?: StageId | null;
+  ascendedRealmName?: string;
 }
 
 export type DamageSourceId =
   | ArtId
   | FusionId
+  | TreasureId
+  | "treasure_skill"
   | "unsheathe_cleave"
   | "realm_zone";
 
@@ -375,7 +494,7 @@ export interface SkillDamageEntry {
   id: DamageSourceId;
   name: string;
   school: SchoolId;
-  kind: "main" | "sub" | "passive" | "fusion" | "cleave" | "zone";
+  kind: "main" | "sub" | "passive" | "fusion" | "cleave" | "zone" | "treasure";
   level: number;
   maxLevel: number;
   damage: number;
@@ -414,6 +533,29 @@ export interface SaveData {
   records: VerdictRecord[];
   muted: boolean;
   paceMode: PaceMode;
+  // v5.0 Xianxia Action-RPG persistent state
+  difficulty: DifficultyId;
+  playerLevel: number;
+  playerXp: number;
+  rpgRealmIndex: number;
+  clearedChapters: StageId[];
+  runMode: "campaign" | "secret_realm";
+  selectedSecretRealm: SecretRealmId;
+  secretRealmTier: number;
+  maxSecretWave: Record<SecretRealmId, number>;
+  refineIron: number;
+  breakthroughPills: number;
+  daoPoints: number;
+  treasureEssence: number;
+  learnedArts: Partial<Record<ArtId, number>>;
+  equippedSubArts: ArtId[];
+  equippedPassives: ArtId[];
+  equippedGear: Partial<Record<EquipSlot, EquipmentItem>>;
+  inventory: EquipmentItem[];
+  equipEnhanceLevels: Record<EquipSlot, number>;
+  autoSalvageMaxRarity: AutoSalvageRarity;
+  unlockedTreasures: Partial<Record<TreasureId, number>>;
+  equippedTreasures: [TreasureId | null, TreasureId | null];
 }
 
 export interface MonsterSlot {
@@ -704,6 +846,20 @@ export interface HudSnapshot {
   formTier: ImmortalFormTier;
   formName: string;
   latestVerdict: VerdictRecord | null;
+  // v5.0 RPG HUD fields
+  difficulty: DifficultyId;
+  difficultyName: string;
+  runKind: RunKind;
+  rpgRealmIndex: number;
+  rpgRealmName: string;
+  subjugationPct: number;
+  bossReadyToSummon: boolean;
+  secretRealmName: string;
+  secretWave: number;
+  secretXpMult: number;
+  equippedTreasures: Array<EquippedTreasureHud | null>;
+  runLootSummary: RunLootSummary;
+  combatPower: number;
   compass: {
     realmId: RealmId;
     world: WorldTier;
@@ -805,5 +961,30 @@ export interface DebugGameState {
     bisectedKills: number;
     combatPopups: number;
     playerActionPose: "tier" | "meditate" | "cleave";
+  };
+  v5?: {
+    difficulty: DifficultyId;
+    runKind: RunKind;
+    playerLevel: number;
+    rpgRealmIndex: number;
+    rpgRealmName: string;
+    combatPower: number;
+    atk: number;
+    def: number;
+    critRate: number;
+    groundLootCount: number;
+    inventoryCount: number;
+    equippedCount: number;
+    learnedArtsCount: number;
+    equippedTreasures: Array<TreasureId | null>;
+    treasureCooldowns: [number, number];
+    subjugationPct: number;
+    bossReadyToSummon: boolean;
+    secretWave: number;
+    daoPoints: number;
+    refineIron: number;
+    breakthroughPills: number;
+    treasureEssence: number;
+    clearedChaptersCount: number;
   };
 }

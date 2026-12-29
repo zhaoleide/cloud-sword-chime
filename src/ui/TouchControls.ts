@@ -15,10 +15,12 @@ export class TouchControls {
   private centerY = 0;
   private isTouchEnabled = false;
   private onDash: () => void;
+  private onCastTreasure?: (idx: 0 | 1) => void;
   private readonly cleanup: () => void;
 
-  constructor(onDash: () => void) {
+  constructor(onDash: () => void, onCastTreasure?: (idx: 0 | 1) => void) {
     this.onDash = onDash;
+    this.onCastTreasure = onCastTreasure;
     this.root = document.createElement("div");
     this.root.className = "touch-controls";
     this.root.style.display = "none";
@@ -27,6 +29,10 @@ export class TouchControls {
         <div class="touch-stick-ring">
           <div class="touch-stick-thumb" data-stick-thumb></div>
         </div>
+      </div>
+      <div class="touch-treasure-pair pointer-on">
+        <button class="touch-treasure-btn" data-touch-treasure="0" type="button">E</button>
+        <button class="touch-treasure-btn" data-touch-treasure="1" type="button">Q</button>
       </div>
       <button class="touch-dash-btn pointer-on" data-touch-dash type="button">拔剑</button>
     `;
@@ -78,6 +84,13 @@ export class TouchControls {
     this.dashBtn.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       this.onDash();
+    });
+    this.root.querySelectorAll("[data-touch-treasure]").forEach((el) => {
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const idx = Number((el as HTMLElement).dataset.touchTreasure || 0) as 0 | 1;
+        this.onCastTreasure?.(idx);
+      });
     });
   }
 

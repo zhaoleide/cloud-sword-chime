@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GameEngine } from "./core/GameEngine";
-import type { ArtId, FusionId, HudSnapshot, MeridianId, StageId } from "./types";
+import type { ArtId, DifficultyId, FusionId, HudSnapshot, MeridianId, SecretRealmId, StageId } from "./types";
 import { BambooSlipModal } from "./ui/BambooSlipModal";
 import { CaveAbodeMenu } from "./ui/CaveAbodeMenu";
 import { HudOverlay } from "./ui/HudOverlay";
@@ -48,6 +48,24 @@ declare global {
       rerollChoices: () => boolean;
       triggerPlayerHit: (damage: number) => void;
       setPlayerLevel: (level: number, triggerBurst?: boolean) => void;
+      // v5.0 Xianxia Action-RPG hooks
+      setDifficulty: (diff: DifficultyId) => void;
+      startCampaign: (stageId?: StageId) => void;
+      startSecretRealm: (secretId?: SecretRealmId) => void;
+      startTribulation: () => boolean;
+      summonBoss: (force?: boolean) => boolean;
+      extractRun: () => void;
+      castTreasure: (slotIdx: 0 | 1) => boolean;
+      setCaveTab: (tab: "campaign" | "secret_realms" | "equipment" | "skills" | "treasures" | "cultivation", sub?: "meridians" | "roots" | "records") => void;
+      setRpgProfile: (opts: {
+        level?: number;
+        realmIndex?: number;
+        unlockAllChapters?: boolean;
+        grantAllArts?: boolean;
+        grantAllTreasures?: boolean;
+        grantSampleGear?: boolean;
+      }) => void;
+      dropSampleLoot: () => void;
     };
   }
 }
@@ -146,7 +164,12 @@ async function bootstrap(): Promise<void> {
 
   const hud = new HudOverlay(
     () => engineRef?.toggleMute(),
-    () => engineRef?.togglePause()
+    () => engineRef?.togglePause(),
+    {
+      onCastTreasure: (idx) => engineRef?.castTreasure(idx),
+      onSummonBoss: () => engineRef?.summonChapterBoss(),
+      onExtract: () => engineRef?.extractRun(),
+    }
   );
   const bamboo = new BambooSlipModal(
     (idx) => engineRef?.selectChoice(idx),
@@ -157,25 +180,51 @@ async function bootstrap(): Promise<void> {
     onToggleMute: () => engineRef?.toggleMute(),
     onRetry: () => engineRef?.startNewRun(),
     onMenu: () => engineRef?.returnToMenu(),
+    onSetDifficulty: (diff) => engineRef?.setDifficulty(diff),
+    onExtract: () => engineRef?.extractRun(),
   });
   const cave = new CaveAbodeMenu({
     onStart: () => engineRef?.startNewRun(),
+    onStartCampaign: (stageId) => engineRef?.startCampaignRun(stageId),
+    onStartSecretRealm: (id) => engineRef?.startSecretRealmRun(id),
+    onStartTribulation: () => engineRef?.startTribulationRun(),
+    onSetRunMode: (m) => engineRef?.setRunMode(m),
     onSelectStage: (id) => engineRef?.selectStage(id),
     onUnlockStage: (id) => engineRef?.unlockStage(id),
+    onSelectSecretRealm: (id) => engineRef?.selectSecretRealm(id),
+    onSetSecretRealmTier: (tier) => engineRef?.setSecretRealmTier(tier),
+    onSetDifficulty: (diff) => engineRef?.setDifficulty(diff),
+    onEquipItem: (uid) => engineRef?.equipItem(uid),
+    onEquipBestAll: () => engineRef?.equipBestAll(),
+    onSalvageItem: (uid) => engineRef?.salvageItem(uid),
+    onSalvageBulk: (maxR) => engineRef?.salvageByMaxRarity(maxR),
+    onSetAutoSalvage: (r) => engineRef?.setAutoSalvage(r),
+    onEnhanceSlot: (slot) => engineRef?.enhanceSlot(slot),
+    onReforgeSlot: (slot) => engineRef?.reforgeEquippedSlot(slot),
+    onLearnArt: (id) => engineRef?.learnOrUnlockArt(id),
+    onUpgradeArt: (id) => engineRef?.upgradeArt(id),
+    onToggleEquipArt: (id) => engineRef?.toggleEquipArt(id),
+    onRefineTreasure: (id) => engineRef?.refineTreasure(id),
+    onEquipTreasure: (id, idx) => engineRef?.equipTreasure(id, idx),
+    onPillBreakthrough: () => engineRef?.pillBreakthroughRealm(),
     onSelectMainArt: (id) => engineRef?.selectMainArt(id),
     onSelectRoot: (id) => engineRef?.selectRoot(id),
     onUpgradeRoot: (id) => engineRef?.upgradeRoot(id),
     onUpgradeMeridian: (id) => engineRef?.upgradeMeridian(id),
     onResetMeridians: () => engineRef?.resetMeridians(),
     onRelicAction: (id) => engineRef?.relicAction(id),
-    onSetCalamity: (lv) => engineRef?.setCalamityLevel(lv),
-    onSetPace: (m) => engineRef?.setPaceMode(m),
+    onExportSave: () => engineRef?.exportSaveCode() ?? "",
+    onImportSave: (code) => engineRef?.importSaveCode(code) ?? false,
   });
   const verdict = new VerdictScrollModal(
     () => engineRef?.startNewRun(),
-    () => engineRef?.returnToMenu()
+    () => engineRef?.returnToMenu(),
+    () => engineRef?.startNextChapter()
   );
-  const touch = new TouchControls(() => engineRef?.queueDash());
+  const touch = new TouchControls(
+    () => engineRef?.queueDash(),
+    (idx) => engineRef?.castTreasure(idx)
+  );
 
   uiRoot.appendChild(hud.root);
   uiRoot.appendChild(touch.root);
@@ -294,7 +343,8 @@ async function bootstrap(): Promise<void> {
     damageBossToZero: () => engine.debugFinishBoss(),
     killPlayer: () => engine.debugDefeatPlayer(),
     setPlayerHp: (hp) => {
-      engine.player.hp = Math.min(engine.player.maxHp, hp);
+      engine.player.maxHp = Math.max(engine.player.maxHp, hp);
+      engine.player.hp = hp;
       engine.pushHud();
     },
     triggerBorrowThunder: () => {
@@ -317,6 +367,16 @@ async function bootstrap(): Promise<void> {
     rerollChoices: () => engine.rerollChoices(),
     triggerPlayerHit: (damage) => engine.debugTriggerPlayerHit(damage),
     setPlayerLevel: (level, triggerBurst = true) => engine.debugSetPlayerLevel(level, triggerBurst),
+    setDifficulty: (diff) => engine.setDifficulty(diff),
+    startCampaign: (stageId) => engine.startCampaignRun(stageId),
+    startSecretRealm: (secretId) => engine.startSecretRealmRun(secretId),
+    startTribulation: () => engine.startTribulationRun(),
+    summonBoss: (force = false) => engine.summonChapterBoss(force),
+    extractRun: () => engine.extractRun(),
+    castTreasure: (idx) => engine.castTreasure(idx),
+    setCaveTab: (tab, sub) => cave.setTab(tab, sub),
+    setRpgProfile: (opts) => engine.debugSetRpgProfile(opts),
+    dropSampleLoot: () => engine.debugDropSampleLoot(),
   };
 }
 
