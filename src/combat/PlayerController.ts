@@ -356,7 +356,7 @@ export class PlayerController {
     this.intentFullSignaled = false;
     this.stillTimer = 0;
     this.meditateProgress = 0;
-    this.cleaveFlashTimer = 0.28;
+    this.cleaveFlashTimer = 0.34;
     return {
       isFull,
       angle: Math.atan2(this.facingZ, this.facingX),

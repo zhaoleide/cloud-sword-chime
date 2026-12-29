@@ -931,6 +931,7 @@ export class DivineArtsSystem {
     const baseDmg =
       (isFull ? 185 : 95) * heartMult * rootMult * this.getGlobalDamageMult(player.root, player.rootLevel);
     const radius = (isFull ? 24.0 : 15.0) * this.cleaveRangeMult;
+    player.cleaveFlashTimer = Math.max(player.cleaveFlashTimer, 0.34);
 
     cb.onShockwave(x, z, isFull ? 0.036 : 0.02);
 

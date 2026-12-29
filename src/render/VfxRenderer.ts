@@ -78,69 +78,56 @@ function projKindId(kind: string): number {
   return 5;
 }
 
+export interface VfxTexturePack {
+  ancientSword: THREE.Texture;
+  brushSlash: THREE.Texture;
+}
+
 /**
- * Lightweight 3D archaic Xianxia sword geometry:
- * Tip at y = 0, diamond-section blade up to y = 1.92, flared bronze crossguard 1.90..2.08, grip 2.08..2.58, pommel 2.58..2.75.
+ * 3D Crossed-Plane Gongbi-Shuimo Ancient Sword geometry:
+ * Tip at y = 0, ornate dragon crossguard near y = 1.92, ring pommel at y = 2.75.
+ * Uses u in [0.33, 0.67] matching the slender centered sword aspect ratio inside 512x512.
  */
 function createAncientSwordGeometry(): THREE.BufferGeometry {
-  const verts: number[] = [];
-  const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
-    verts.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const pushTri = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    uv0: [number, number],
+    uv1: [number, number],
+    uv2: [number, number]
+  ) => {
+    pos.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
+    uvs.push(uv0[0], uv0[1], uv1[0], uv1[1], uv2[0], uv2[1]);
   };
   const pushQuad = (
     a: [number, number, number],
     b: [number, number, number],
     c: [number, number, number],
-    d: [number, number, number]
+    d: [number, number, number],
+    u0: number,
+    u1: number
   ) => {
-    pushTri(a, b, c);
-    pushTri(a, c, d);
-  };
-  const pushBox = (hx: number, y0: number, y1: number, hz: number) => {
-    const p000: [number, number, number] = [-hx, y0, -hz];
-    const p100: [number, number, number] = [hx, y0, -hz];
-    const p101: [number, number, number] = [hx, y0, hz];
-    const p001: [number, number, number] = [-hx, y0, hz];
-    const p010: [number, number, number] = [-hx, y1, -hz];
-    const p110: [number, number, number] = [hx, y1, -hz];
-    const p111: [number, number, number] = [hx, y1, hz];
-    const p011: [number, number, number] = [-hx, y1, hz];
-    pushQuad(p001, p101, p111, p011); // front
-    pushQuad(p100, p000, p010, p110); // back
-    pushQuad(p000, p001, p011, p010); // left
-    pushQuad(p101, p100, p110, p111); // right
-    pushQuad(p011, p111, p110, p010); // top
-    pushQuad(p000, p100, p101, p001); // bottom
+    pushTri(a, b, c, [u0, 0], [u1, 0], [u1, 1]);
+    pushTri(a, c, d, [u0, 0], [u1, 1], [u0, 1]);
   };
 
-  // Sharp blade tip (y=0 -> y=0.42)
-  const tip: [number, number, number] = [0, 0, 0];
-  const r0: [number, number, number] = [0.21, 0.42, 0];
-  const l0: [number, number, number] = [-0.21, 0.42, 0];
-  const f0: [number, number, number] = [0, 0.42, 0.068];
-  const b0: [number, number, number] = [0, 0.42, -0.068];
-  pushTri(tip, r0, f0);
-  pushTri(tip, f0, l0);
-  pushTri(tip, l0, b0);
-  pushTri(tip, b0, r0);
+  const h = 2.75;
+  const hx = 0.468;
+  const hz = 0.44;
+  const u0 = 0.33;
+  const u1 = 0.67;
 
-  // Main diamond blade shaft (y=0.42 -> y=1.92)
-  const r1: [number, number, number] = [0.22, 1.92, 0];
-  const l1: [number, number, number] = [-0.22, 1.92, 0];
-  const f1: [number, number, number] = [0, 1.92, 0.072];
-  const b1: [number, number, number] = [0, 1.92, -0.072];
-  pushQuad(r0, r1, f1, f0);
-  pushQuad(f0, f1, l1, l0);
-  pushQuad(l0, l1, b1, b0);
-  pushQuad(b0, b1, r1, r0);
-
-  // Flared crossguard, grip, and pommel
-  pushBox(0.46, 1.90, 2.08, 0.11);
-  pushBox(0.068, 2.08, 2.58, 0.058);
-  pushBox(0.118, 2.58, 2.75, 0.088);
+  // Primary XY sword plane (faces top-down camera when orbiting, broad face when falling)
+  pushQuad([-hx, 0, 0], [hx, 0, 0], [hx, h, 0], [-hx, h, 0], u0, u1);
+  // Orthogonal ZY sword plane (gives genuine 3D blade depth from every yaw angle)
+  pushQuad([0, 0, -hz], [0, 0, hz], [0, h, hz], [0, h, -hz], u0, u1);
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.computeVertexNormals();
   return geo;
 }
@@ -287,7 +274,7 @@ export class VfxRenderer {
   private lastMonsterTags = 0;
   private lastArrayLinks = 0;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, textures: VfxTexturePack) {
     // 1. Double-layer 3D SDF Taiji + Bagua + Starry Array field
     const tGeo = new THREE.PlaneGeometry(1, 1);
     tGeo.rotateX(-Math.PI / 2);
@@ -349,7 +336,7 @@ export class VfxRenderer {
     this.twinRingMesh.renderOrder = 15;
     scene.add(this.twinRingMesh);
 
-    // 3. Orbiting Taibai 3D ancient swords (single InstancedMesh!) + bespoke artifact quads + wide ink-silk ribbons
+    // 3. Orbiting Taibai 3D hand-painted ancient swords (single InstancedMesh!) + bespoke artifact quads + wide ink-silk ribbons
     const orbitSwordGeo = createAncientSwordGeometry();
     orbitSwordGeo.translate(0, -1.35, 0);
     orbitSwordGeo.rotateX(-Math.PI / 2); // Tip points toward +Z
@@ -360,7 +347,10 @@ export class VfxRenderer {
     orbitSwordGeo.setAttribute("aSwordMeta", this.orbitSwordMetaAttr);
     orbitSwordGeo.setAttribute("aTint", this.orbitSwordTintAttr);
     this.orbitSwordMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 } },
+      uniforms: {
+        uTime: { value: 0 },
+        uSwordTex: { value: textures.ancientSword },
+      },
       vertexShader: ANCIENT_SWORD_VERT,
       fragmentShader: ANCIENT_SWORD_FRAG,
       transparent: true,
@@ -430,7 +420,7 @@ export class VfxRenderer {
       this.ribbonMats.push(rMat);
     }
 
-    // 4. Crescent sword-slash arcs pool (now with uIsFull gold-jade heaven cleave!)
+    // 4. Crescent sword-slash arcs pool (now with hand-painted dry-brush feibai texture!)
     const slashGeo = new THREE.PlaneGeometry(1, 1);
     slashGeo.rotateX(-Math.PI / 2);
     for (let i = 0; i < 16; i++) {
@@ -440,6 +430,7 @@ export class VfxRenderer {
           uArcSpan: { value: Math.PI },
           uIsFull: { value: 0 },
           uColor: { value: new THREE.Color("#2B7A78") },
+          uBrushTex: { value: textures.brushSlash },
         },
         vertexShader: SLASH_VERT,
         fragmentShader: SLASH_FRAG,
@@ -536,6 +527,7 @@ export class VfxRenderer {
         uniforms: {
           uColor: { value: new THREE.Color("#8CE0DA") },
           uOpacity: { value: 0.9 },
+          uTime: { value: 0 },
         },
         vertexShader: BOLT_RIBBON_VERT,
         fragmentShader: BOLT_RIBBON_FRAG,
@@ -593,7 +585,10 @@ export class VfxRenderer {
     pGeo.setAttribute("aProjMeta", this.projMetaAttr);
     pGeo.setAttribute("aTint", this.projTintAttr);
     this.playerProjMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 } },
+      uniforms: {
+        uTime: { value: 0 },
+        uBrushTex: { value: textures.brushSlash },
+      },
       vertexShader: PLAYER_PROJ_VERT,
       fragmentShader: PLAYER_PROJ_FRAG,
       transparent: true,
@@ -605,7 +600,7 @@ export class VfxRenderer {
     this.playerProjMesh.renderOrder = 22;
     scene.add(this.playerProjMesh);
 
-    // 9. Sky Swords & Colossal Town-Peak Sword InstancedMesh (3D ancient blades!)
+    // 9. Sky Swords & Colossal Town-Peak Sword InstancedMesh (3D hand-painted ancient blades!)
     const skyGeo = createAncientSwordGeometry();
     this.skySwordMetas = new Float32Array(MAX_SKY_SWORDS * 4);
     this.skySwordTints = new Float32Array(MAX_SKY_SWORDS * 3);
@@ -614,7 +609,10 @@ export class VfxRenderer {
     skyGeo.setAttribute("aSwordMeta", this.skySwordMetaAttr);
     skyGeo.setAttribute("aTint", this.skySwordTintAttr);
     this.skySwordMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 } },
+      uniforms: {
+        uTime: { value: 0 },
+        uSwordTex: { value: textures.ancientSword },
+      },
       vertexShader: ANCIENT_SWORD_VERT,
       fragmentShader: ANCIENT_SWORD_FRAG,
       transparent: true,
@@ -838,6 +836,7 @@ export class VfxRenderer {
     const mat = mesh.material as THREE.ShaderMaterial;
     mat.uniforms.uColor.value.copy(this.tmpColor.set(colorHex).lerp(this.boltTargetCol, 0.24));
     mat.uniforms.uOpacity.value = Math.min(0.98, lifeRatio * 1.18);
+    mat.uniforms.uTime.value = elapsed;
   }
 
   update(

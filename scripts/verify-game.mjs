@@ -195,6 +195,9 @@ async function main() {
     await page.evaluate(() => window.advanceTime?.(60));
     const sHit = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(sHit.hitStreaksActive >= 4, `Expected >=4 active directional hitStreaks on cleave, got ${sHit.hitStreaksActive}`);
+    assert(sHit.v4?.playerActionPose === "cleave", `Expected playerActionPose === cleave, got ${sHit.v4?.playerActionPose}`);
+    assert((sHit.v4?.dynamicLights ?? 0) >= 2, `Expected >=2 dynamicLights on cleave, got ${sHit.v4?.dynamicLights}`);
+    assert((sHit.v4?.combatPopups ?? 0) > 0, `Expected combatPopups > 0 on cleave, got ${sHit.v4?.combatPopups}`);
     await page.screenshot({ path: path.join(OUT_DIR, "03-hit-feel-cleave.png") });
     await page.evaluate(() => {
       window.__cloudSwordDebug.setKey("KeyD", false);
@@ -202,6 +205,7 @@ async function main() {
     });
 
     // Verify all 4 main weapons kill enemies
+    let maxBisected = 0;
     for (const w of ["qiankun_disc", "purple_seal", "fire_furnace", "taibai_sword"]) {
       await page.evaluate((wid) => {
         window.__cloudSwordDebug.selectMainArt(wid);
@@ -216,7 +220,9 @@ async function main() {
       }
       const res = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
       assert(res.mainArtId === w && res.totalKills > 0, `Weapon ${w} failed to kill (kills=${res.totalKills})`);
+      maxBisected = Math.max(maxBisected, res.v4?.bisectedKills ?? 0);
     }
+    assert(maxBisected > 0, `Expected bisectedKills > 0 across weapon combat loop, got ${maxBisected}`);
 
     // ====== 3. Monster Archetypes (ink_archer shoots, lunge_wolf telegraphs, banner_monk alive) ======
     await page.evaluate(() => {
@@ -601,6 +607,7 @@ async function main() {
       { scene: "thunder_starry", stage: "terrace", file: "13-vfx-thunder-starry-array.png", advance: 80 },
     ];
     const vfxStats = {};
+    const vfxV4Stats = {};
     for (const vs of vfxShots) {
       await page.evaluate(
         ({ stage, scene }) => {
@@ -633,6 +640,7 @@ async function main() {
       }
       assert(okShot, `Failed to capture unobstructed VFX shot ${vs.file}`);
       vfxStats[vs.scene] = stSnap.vfx;
+      vfxV4Stats[vs.scene] = stSnap.v4;
     }
     assert(vfxStats.cleave_lotus?.skySwords > 0, `Expected skySwords > 0 in cleave_lotus: ${JSON.stringify(vfxStats.cleave_lotus)}`);
     assert(vfxStats.cleave_lotus?.bloomLotuses > 0, `Expected bloomLotuses > 0 in cleave_lotus: ${JSON.stringify(vfxStats.cleave_lotus)}`);
@@ -642,6 +650,10 @@ async function main() {
     assert(vfxStats.karma_meteor?.monsterTags > 0, `Expected talisman monsterTags > 0 in karma_meteor: ${JSON.stringify(vfxStats.karma_meteor)}`);
     assert(vfxStats.thunder_starry?.arrayLinks > 0, `Expected arrayLinks > 0 in thunder_starry: ${JSON.stringify(vfxStats.thunder_starry)}`);
     assert(vfxStats.thunder_starry?.monsterTags > 0, `Expected thunderMark monsterTags > 0 in thunder_starry: ${JSON.stringify(vfxStats.thunder_starry)}`);
+    assert((vfxV4Stats.cleave_lotus?.dynamicLights ?? 0) >= 4, `Expected >=4 dynamicLights in cleave_lotus: ${JSON.stringify(vfxV4Stats.cleave_lotus)}`);
+    assert((vfxV4Stats.karma_meteor?.dynamicLights ?? 0) >= 4, `Expected >=4 dynamicLights in karma_meteor: ${JSON.stringify(vfxV4Stats.karma_meteor)}`);
+    assert((vfxV4Stats.thunder_starry?.dynamicLights ?? 0) >= 4, `Expected >=4 dynamicLights in thunder_starry: ${JSON.stringify(vfxV4Stats.thunder_starry)}`);
+    assert(vfxV4Stats.thunder_starry?.playerActionPose === "meditate", `Expected meditate pose in thunder_starry, got ${JSON.stringify(vfxV4Stats.thunder_starry)}`);
 
     // ====== 7. Four Worlds × 12 Distinct Maps Verification & Showcase Captures ======
     const allMaps = [
@@ -823,7 +835,7 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "3.4-bespoke-immortal-forms-and-vfx",
+      version: "4.0-commercial-visual-and-combat-overhaul",
       unlockedStagesCount: s0.unlockedStagesCount,
       verifiedMaps,
       hitStreaksOnCleave: sHit.hitStreaksActive,
@@ -834,6 +846,13 @@ async function main() {
       bossesVerified: ["primordial_dragon", "bamboo_spirit", "sword_colossus", "frost_serpent"],
       newBestiaryVerified: sBestiary.archetypes,
       vfxStats,
+      v4Overhaul: {
+        cleavePose: sHit.v4?.playerActionPose,
+        cleaveDynamicLights: sHit.v4?.dynamicLights,
+        cleavePopups: sHit.v4?.combatPopups,
+        maxBisectedKills: maxBisected,
+        vfxV4Stats,
+      },
       v31Telemetry: {
         totalDamageDealt: sPrePause.totalDamageDealt,
         skillStatsCount: sPrePause.skillStatsCount,
