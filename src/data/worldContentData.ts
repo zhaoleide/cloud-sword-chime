@@ -66,7 +66,7 @@ export const CAMERA_PITCH_PRESETS: Record<CameraPitchMode, CameraPitchPreset> = 
   },
 };
 
-export const TOWN_RADIUS = 54;
+export const TOWN_RADIUS = 185;
 export const TOWN_PORTAL_POS = { x: 0, z: -25.5 };
 
 export const TOWN_NPCS: TownNpcDef[] = [
@@ -410,19 +410,34 @@ export const STAGE_SECONDARY_SCENERY: Record<StageId, SceneryKey> = {
   primordial_chaos: "star_pillar",
 };
 
-export const STAGE_REGION_NAMES: Record<StageId, [string, string, string, string]> = {
-  terrace: ["终南山门", "西麓松坪", "东崖观星台", "北极太极殿"],
-  bamboo: ["听雨溪口", "翠影刀林", "清风荷轩", "青竹剑庐"],
-  sword_tomb: ["残阳碑道", "西渊冢谷", "东壁藏剑台", "万古剑魔坛"],
-  lava_hell: ["黑曜裂口", "西脉炎窟", "东岭赤炉", "焚天龙巢"],
-  blood_sea: ["白骨渡口", "血煞西垒", "修罗东阁", "血海魔殿"],
-  demon_abyss: ["葬渊石径", "幽磷西台", "残魂东墟", "执念魔坛"],
-  frost_abyss: ["寒镜南岸", "霜晶西湾", "玉莲东洲", "玄冥冰宫"],
-  jade_lotus: ["九曲荷门", "碧波西轩", "琼华东亭", "瑶池仙殿"],
-  rosy_palace: ["流霞天阶", "绛云西阙", "金乌东廊", "凌霄主殿"],
-  star_altar: ["星河引道", "白虎西宿", "青龙东宿", "紫微星坛"],
-  thunder_court: ["天宪南门", "震雷西柱", "神霄东台", "紫金雷殿"],
-  primordial_chaos: ["太初古径", "太阴西境", "太阳东境", "鸿蒙神座"],
+export const STAGE_REGION_NAMES: Record<StageId, string[]> = {
+  terrace: ["终南山门", "北极前锋台", "北极太极殿", "西麓松坪大营", "东崖观星台", "西北云壑秘洞", "东北沧溟栈道", "西南古渡村落", "南海望海门"],
+  bamboo: ["听雨溪口", "翠影前锋台", "青竹剑庐", "翠影刀林", "清风荷轩", "幽篁听瀑谷", "碧浪观竹栈", "烟雨渔家村", "竹海望南门"],
+  sword_tomb: ["残阳碑道", "剑冢前锋台", "万古剑魔坛", "西渊冢谷", "东壁藏剑台", "古刃埋锋洞", "赤霞断剑栈", "残碑守冢村", "荒海试锋门"],
+  lava_hell: ["黑曜裂口", "炎谷前锋台", "焚天龙巢", "西脉炎窟", "东岭赤炉", "地火熔洞", "赤焰观海栈", "黑曜锻铁村", "烬海望南门"],
+  blood_sea: ["白骨渡口", "修罗前锋台", "血海魔殿", "血煞西垒", "修罗东阁", "幽泉血窟", "血浪断魂栈", "枯骨渡头村", "冥海归墟门"],
+  demon_abyss: ["葬渊石径", "幽磷前锋台", "执念魔坛", "幽磷西台", "残魂东墟", "万魔藏经洞", "紫雾观渊栈", "鬼灯古寨", "寒渊南天门"],
+  frost_abyss: ["寒镜南岸", "冰渊前锋台", "玄冥冰宫", "霜晶西湾", "玉莲东洲", "玄冰灵泉洞", "浮冰观海栈", "冰原雪庐", "极北望冰门"],
+  jade_lotus: ["九曲荷门", "碧波前锋台", "瑶池仙殿", "碧波西轩", "琼华东亭", "丹云玉洞", "九曲听涛栈", "青莲仙舍", "碧海飞霞门"],
+  rosy_palace: ["流霞天阶", "绛云前锋台", "凌霄主殿", "绛云西阙", "金乌东廊", "赤霞悟道洞", "云海天桥栈", "仙鹤栖云村", "南天玉阙门"],
+  star_altar: ["星河引道", "紫微前锋台", "紫微星坛", "白虎西宿", "青龙东宿", "天枢秘星洞", "银河观星栈", "星宿古村", "南斗归海门"],
+  thunder_court: ["天宪南门", "震雷前锋台", "紫金雷殿", "震雷西柱", "神霄东台", "紫霄引雷洞", "怒海雷音栈", "雷部戍营", "天罚望海门"],
+  primordial_chaos: ["太初古径", "鸿蒙前锋台", "鸿蒙神座", "太阴西境", "太阳东境", "混沌源洞", "沧溟星海栈", "古神遗民村", "太虚归元门"],
+};
+
+export const STAGE_CAVE_NAMES: Record<StageId, [string, string, string]> = {
+  terrace: ["云壑古修洞", "西崖藏剑洞", "东壁灵泉洞"],
+  bamboo: ["幽篁灵源洞", "青锋竹隐洞", "听雨药泉洞"],
+  sword_tomb: ["万刃葬锋洞", "太古剑冢洞", "赤阳洗剑洞"],
+  lava_hell: ["炎脉地火洞", "赤铁锻心洞", "黑曜灵泉洞"],
+  blood_sea: ["血煞藏宝洞", "白骨古剑洞", "赤泉还魂洞"],
+  demon_abyss: ["魔碑秘藏洞", "幽魂试剑洞", "冥渊灵井洞"],
+  frost_abyss: ["玄冰玉髓洞", "寒剑封印洞", "冰魄温泉洞"],
+  jade_lotus: ["瑶池仙酿洞", "青莲剑意洞", "长生玉泉洞"],
+  rosy_palace: ["朝霞秘府洞", "凌霄古剑洞", "绛云丹泉洞"],
+  star_altar: ["紫微星藏洞", "北斗剑冢洞", "银河灵源洞"],
+  thunder_court: ["紫霄雷藏洞", "天劫剑府洞", "神霄淬体洞"],
+  primordial_chaos: ["太初鸿蒙洞", "开天古剑洞", "造化圣泉洞"],
 };
 
 export const SECRET_REALM_THEMES: Record<SecretRealmId, SecretThemeOverride> = {

@@ -241,6 +241,7 @@ export class GameEngine {
     // Connect 3D obstacle collision & platform height smoothing to player and monsters
     this.player.obstacleResolver = (x, z, r) => this.worldMap.resolveCollision(x, z, r);
     this.player.heightGetter = (x, z) => this.worldMap.getTerrainHeight(x, z);
+    this.player.platformChecker = (x, z) => this.worldMap.isOnWalkablePlatform(x, z);
     this.horde.obstacleResolver = (x, z, r) => this.worldMap.resolveCollision(x, z, r);
 
     // Wire combat hit audio, counter-hit feedback, calligraphic damage popups & archer enemy shots
@@ -417,6 +418,13 @@ export class GameEngine {
       if (e.code === "KeyV" && !e.repeat) {
         if ((this.mode === "town" && !this.townPanelOpen) || this.mode === "playing" || this.mode === "paused") {
           this.cycleCameraPitch();
+        }
+        return;
+      }
+
+      if (e.code === "KeyC" && !e.repeat) {
+        if ((this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc) || this.mode === "playing") {
+          this.toggleSwordFlight();
         }
         return;
       }
@@ -648,6 +656,7 @@ export class GameEngine {
     const srTheme = runKind === "secret_realm" && secretRealmId ? SECRET_REALM_THEMES[secretRealmId] : null;
     this.env.applySecretTheme(srTheme);
     this.worldProps.syncWorld(this.worldMap, stageDef, srTheme);
+    this.env.syncSceneryWithMap(this.worldMap);
 
     const cult = this.applyCultivationSnapshot();
     const rpg = computeRpgPlayerStats(snap);
@@ -857,6 +866,7 @@ export class GameEngine {
     this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z);
     this.env.setTownAtmosphere(true);
     this.worldProps.syncWorld(this.worldMap, getStageDef("terrace"), null);
+    this.env.syncSceneryWithMap(this.worldMap);
     this.synth.setStageMode("terrace");
     this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
@@ -977,6 +987,93 @@ export class GameEngine {
     }
   }
 
+  toggleSwordFlight(force?: boolean): boolean {
+    const next = force !== undefined ? force : !this.player.swordFlight;
+    this.player.swordFlight = next;
+    this.synth.playPickup();
+    this.showNotice(next ? "御剑疾行 · 乘风掠海 (C 关闭)" : "敛剑落地 · 恢复步履", 1.8);
+    this.pushHud();
+    return next;
+  }
+
+  exploreCave(caveId: string): boolean {
+    const res = this.worldMap.exploreCaveById(caveId);
+    if (!res) return false;
+    const { cave, firstTime } = res;
+    this.synth.playBreakthrough();
+    this.sceneMgr.triggerShockwave(cave.x, cave.z, 0.036);
+    this.player.heal(this.player.maxHp);
+    if (firstTime) {
+      if (this.worldMap.isTown) {
+        this.save.addCurrency("stones", 120);
+        this.save.addCurrency("iron", 20);
+        this.save.addCurrency("pills", 1);
+        this.showNotice(`探入${cave.name} · 获祖师遗泽：灵石+120 · 玄铁+20 · 破境丹+1`, 3.8);
+      } else if (cave.rewardKind === "treasure_hoard") {
+        const lv = Math.max(this.director.targetEnemyLevel, this.save.snapshot.playerLevel);
+        const diffBonus = DIFFICULTIES_DATA[this.director.difficulty].rarityBonus;
+        for (let i = 0; i < 2; i++) {
+          const it = generateEquipmentDrop(lv + 1, diffBonus + 0.55, { guaranteedMin: i === 0 ? "immortal" : "epic" });
+          const meta = EQUIP_RARITY_META[it.rarity];
+          this.loot.spawnGroundLoot({
+            x: cave.x + (i === 0 ? -2.2 : 2.2),
+            z: cave.z + 3.2,
+            kind: "equip",
+            rarity: it.rarity,
+            label: `【${meta.name}】${it.name}`,
+            colorHex: meta.color,
+            equipItem: it,
+          });
+        }
+        this.save.addCurrency("stones", 220);
+        this.save.addCurrency("iron", 36);
+        this.showNotice(`开启${cave.name}秘藏 · 仙品光柱破洞而出！`, 3.8);
+      } else if (cave.rewardKind === "ancient_sword_tomb") {
+        this.player.grantFullIntent();
+        this.arts.runDamageBonus += 0.16;
+        this.save.addCurrency("stones", 180);
+        this.save.addCurrency("pills", 1);
+        this.showNotice(`参悟${cave.name}残剑 · 伤害永久+16% · 破境丹+1！`, 3.8);
+      } else {
+        this.save.addCurrency("stones", 160);
+        this.save.addCurrency("iron", 28);
+        this.save.addCurrency("pills", 1);
+        this.showNotice(`沐浴${cave.name}灵泉 · 道心回满 · 灵石+160 · 破境丹+1`, 3.6);
+      }
+      this.save.recordQuestEvent("open_chests", 1);
+    } else {
+      this.showNotice(`重访${cave.name} · 洞天灵气涤荡身心，道心已回满`, 2.6);
+    }
+    this.pushHud();
+    return true;
+  }
+
+  teleportToMapPoint(x: number, z: number, label: string): boolean {
+    if (this.mode !== "town" && this.mode !== "playing") return false;
+    const tx = x;
+    const tz = z + 4.5;
+    const safe = this.worldMap.resolveCollision(tx, tz, 0.8);
+    if (this.worldMap.isTown) {
+      const maxR = TOWN_RADIUS - 3.0;
+      const r = Math.hypot(safe.x, safe.z);
+      this.player.x = r > maxR ? safe.x * (maxR / r) : safe.x;
+      this.player.z = r > maxR ? safe.z * (maxR / r) : safe.z;
+    } else {
+      const onPier = this.worldMap.isOnWalkablePlatform(safe.x, safe.z);
+      const clamped = clampPointToStage(safe.x, safe.z, this.player.stageRimStyle, 3.0, true, onPier);
+      this.player.x = clamped.x;
+      this.player.z = clamped.z;
+    }
+    this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z) + (this.player.swordFlight ? 0.65 : 0);
+    this.fullMapOpen = false;
+    this.worldMap.updateRegion(this.player.x, this.player.z);
+    this.sceneMgr.triggerShockwave(this.player.x, this.player.z, 0.028);
+    this.synth.playIntentFull();
+    this.showNotice(`神行缩地 · 抵达「${label}」`, 2.2);
+    this.pushHud();
+    return true;
+  }
+
   interactNearest(): void {
     const bossActive = this.director.tribulation.active && this.director.tribulation.bossKind !== "none";
     const target = this.worldMap.findNearestInteractable(
@@ -986,7 +1083,9 @@ export class GameEngine {
       this.director.bossReadyToSummon
     );
     if (!target) return;
-    if (target.kind === "npc") {
+    if (target.kind === "cave") {
+      this.exploreCave(target.id);
+    } else if (target.kind === "npc") {
       this.interactNpc(target.id as NpcId);
     } else if (target.kind === "portal") {
       this.openTownPanel("campaign");
@@ -1183,6 +1282,19 @@ export class GameEngine {
         prominent: nearbyId === "town_portal",
       });
     }
+    for (const cave of this.worldMap.caves) {
+      if (Math.hypot(this.player.x - cave.x, this.player.z - cave.z) > 62) continue;
+      labels.push({
+        x: cave.x,
+        y: cave.y + 7.2,
+        z: cave.z,
+        text: cave.name,
+        subText: cave.explored ? "已探秘" : "秘洞 · 按F",
+        color: cave.color,
+        badge: nearbyId === cave.id ? "F" : undefined,
+        prominent: nearbyId === cave.id || !cave.explored,
+      });
+    }
     return labels;
   }
 
@@ -1190,7 +1302,7 @@ export class GameEngine {
     const labels: WorldLabelItem[] = [];
     for (const c of this.worldMap.chests) {
       if (c.opened) continue;
-      if (Math.hypot(this.player.x - c.x, this.player.z - c.z) > 28) continue;
+      if (Math.hypot(this.player.x - c.x, this.player.z - c.z) > 48) continue;
       labels.push({
         x: c.x,
         y: c.y + 2.2,
@@ -1201,12 +1313,25 @@ export class GameEngine {
         prominent: nearbyId === c.id,
       });
     }
+    for (const cave of this.worldMap.caves) {
+      if (Math.hypot(this.player.x - cave.x, this.player.z - cave.z) > 68) continue;
+      labels.push({
+        x: cave.x,
+        y: cave.y + 7.2,
+        z: cave.z,
+        text: cave.name,
+        subText: cave.explored ? "已探秘" : "秘洞 · 按F",
+        color: cave.color,
+        badge: nearbyId === cave.id ? "F" : undefined,
+        prominent: nearbyId === cave.id || !cave.explored,
+      });
+    }
     if (this.worldMap.bossAltarPos && !bossActive) {
       const bp = this.worldMap.bossAltarPos;
-      if (Math.hypot(this.player.x - bp.x, this.player.z - bp.z) <= 32) {
+      if (Math.hypot(this.player.x - bp.x, this.player.z - bp.z) <= 58) {
         labels.push({
           x: bp.x,
-          y: this.worldMap.getTerrainHeight(bp.x, bp.z) + 6.4,
+          y: this.worldMap.getTerrainHeight(bp.x, bp.z) + 8.0,
           z: bp.z,
           text: this.director.bossReadyToSummon ? "敲钟唤首领" : "古钟祭坛",
           color: "#E5B94C",
@@ -2215,9 +2340,10 @@ export class GameEngine {
         }
         const dashPressed = this.dashQueued;
         this.dashQueued = false;
+        const shiftHeld = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
         this.player.update(
           dt,
-          { moveX: mx, moveZ: mz, dashPressed, mouseActive: this.mouseActive, mouseWorldX, mouseWorldZ },
+          { moveX: mx, moveZ: mz, dashPressed, shiftHeld, mouseActive: this.mouseActive, mouseWorldX, mouseWorldZ },
           0,
           0,
           this.arts.passives.get("wind_step") ?? 0,
@@ -2225,7 +2351,8 @@ export class GameEngine {
           0,
           false
         );
-        this.worldMap.updateRegion(this.player.x, this.player.z);
+        const entered = this.worldMap.updateRegion(this.player.x, this.player.z);
+        if (entered) this.showNotice(`抵达「${entered}」`, 2.0);
       } else {
         this.dashQueued = false;
       }
@@ -2253,7 +2380,8 @@ export class GameEngine {
         false,
         false,
         this.player.y,
-        true
+        true,
+        this.player.swordFlight || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")
       );
       this.worldProps.update(this.ambientElapsed, this.player.x, this.player.y, this.player.z, this.worldMap, this.sceneMgr.camera);
       this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, undefined);
@@ -2432,9 +2560,10 @@ export class GameEngine {
     const hasStarry = this.arts.fusions.has("starry_array");
     const stillnessRelic = this.save.snapshot.selectedRelic === "jade_stillness";
 
+    const shiftHeld = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
     const { cleave, justFilledIntent, dashedThisTick } = this.player.update(
       dt,
-      { moveX: mx, moveZ: mz, dashPressed, mouseActive: this.mouseActive, mouseWorldX, mouseWorldZ },
+      { moveX: mx, moveZ: mz, dashPressed, shiftHeld, mouseActive: this.mouseActive, mouseWorldX, mouseWorldZ },
       heartLv,
       gourdLv,
       windStepLv,
@@ -2593,7 +2722,8 @@ export class GameEngine {
       false,
       bossActive,
       this.player.y,
-      false
+      false,
+      this.player.swordFlight || shiftHeld
     );
     this.worldProps.update(this.ambientElapsed, this.player.x, this.player.y, this.player.z, this.worldMap, this.sceneMgr.camera);
     this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
@@ -2832,6 +2962,7 @@ export class GameEngine {
         this.save.isActiveQuestReady(),
         Boolean(questTracker)
       ),
+      swordFlight: this.player.swordFlight,
     });
   }
 
@@ -3005,6 +3136,18 @@ export class GameEngine {
         fullMapOpen: this.fullMapOpen,
         activeSecretTheme: this.worldMap.secretRealmId,
       },
+      v7: {
+        townRadius: TOWN_RADIUS,
+        swordFlight: this.player.swordFlight,
+        cavesTotal: this.worldMap.caves.length,
+        cavesExplored: this.worldMap.cavesExplored,
+        waterfallsCount: this.worldMap.waterfalls.length,
+        regionsCount: this.worldMap.regions.length,
+        oceanEnabled: true,
+        buildingsCount: this.worldMap.buildingsCount,
+        layoutArchetype: this.worldMap.layoutArchetype,
+        chapterStructuresCount: this.worldMap.chapterStructuresCount,
+      },
     };
   }
 
@@ -3160,11 +3303,12 @@ export class GameEngine {
       this.player.x = resolved.x;
       this.player.z = resolved.z;
     } else {
-      const p = clampPointToStage(resolved.x, resolved.z, this.player.stageRimStyle, 2.5);
+      const onPier = this.worldMap.isOnWalkablePlatform(resolved.x, resolved.z);
+      const p = clampPointToStage(resolved.x, resolved.z, this.player.stageRimStyle, 2.5, this.worldMap.hasCoastalBay, onPier);
       this.player.x = p.x;
       this.player.z = p.z;
     }
-    this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z);
+    this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z) + (this.player.swordFlight ? 0.65 : 0);
     this.worldMap.updateRegion(this.player.x, this.player.z);
     this.pushHud();
   }
@@ -3588,5 +3732,19 @@ export class GameEngine {
       }
     }
     this.pushHud();
+  }
+
+  debugSetSwordFlight(active: boolean): boolean {
+    return this.toggleSwordFlight(active);
+  }
+
+  debugExploreCave(caveId: string): boolean {
+    return this.exploreCave(caveId);
+  }
+
+  debugTeleportToRegion(regionId: string): boolean {
+    const reg = this.worldMap.regions.find((r) => r.id === regionId);
+    if (!reg) return false;
+    return this.teleportToMapPoint(reg.x, reg.z, reg.name);
   }
 }

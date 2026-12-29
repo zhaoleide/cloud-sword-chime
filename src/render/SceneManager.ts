@@ -77,7 +77,7 @@ export class SceneManager {
     this.scene.background = new THREE.Color("#DED7C6");
     this.scene.fog = new THREE.FogExp2("#DED7C6", 0.011);
 
-    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 620);
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 2200);
     this.camera.position.set(0, 15.8, 23.2);
     this.camera.lookAt(this.camTarget);
 
@@ -200,11 +200,12 @@ export class SceneManager {
     menuOrbit: boolean,
     bossActive = false,
     playerY = 0,
-    isTown = false
+    isTown = false,
+    swordFlight = false
   ): void {
     const preset = CAMERA_PITCH_PRESETS[this.pitchMode];
-    const zScale = this.zoom;
-    let baseFov = preset.fov;
+    const zScale = this.zoom * (swordFlight ? 1.10 : 1.0);
+    let baseFov = preset.fov + (swordFlight ? 2.5 : 0);
 
     if (menuOrbit) {
       // Sweeping low-horizon Song-Yuan scroll vista revealing floating terrace, cliff pines, cloud sea & misty peaks

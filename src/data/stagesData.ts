@@ -511,16 +511,42 @@ export function getArenaRadiusAtAngle(
   return baseRadius;
 }
 
+/**
+ * Land shoreline radius matching GLSL `landRimLimit(ang, uRimStyle, uArenaRadius, uHasBay)` 1:1.
+ * Creates a smooth southeast coastal bay ("沧溟海湾") around angle 0.78 rad (+X/+Z).
+ */
+export function getLandRadiusAtAngle(
+  angle: number,
+  rimStyle: number,
+  baseRadius = ARENA_RADIUS,
+  hasCoastalBay = true
+): number {
+  let r = getArenaRadiusAtAngle(angle, rimStyle, baseRadius);
+  if (hasCoastalBay) {
+    const diff = Math.atan2(Math.sin(angle + 0.78), Math.cos(angle + 0.78));
+    if (Math.abs(diff) < 0.62) {
+      const t = 0.5 + 0.5 * Math.cos((diff / 0.62) * Math.PI);
+      r -= baseRadius * 0.27 * t * t;
+    }
+  }
+  return r;
+}
+
 export function clampPointToStage(
   x: number,
   z: number,
   rimStyle: number,
-  margin = 2.2
+  margin = 2.2,
+  hasCoastalBay = true,
+  onWalkablePier = false
 ): { x: number; z: number } {
   const dist = Math.hypot(x, z);
   if (dist < 0.001) return { x, z };
   const ang = Math.atan2(z, x);
-  const maxR = Math.max(8, getArenaRadiusAtAngle(ang, rimStyle, ARENA_RADIUS) - margin);
+  const rim = onWalkablePier
+    ? getArenaRadiusAtAngle(ang, rimStyle, ARENA_RADIUS)
+    : getLandRadiusAtAngle(ang, rimStyle, ARENA_RADIUS, hasCoastalBay);
+  const maxR = Math.max(8, rim - margin);
   if (dist <= maxR) return { x, z };
   const s = maxR / dist;
   return { x: x * s, z: z * s };

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ARENA_RADIUS } from "../data/realmsData";
-import { getArenaRadiusAtAngle, getStageDef } from "../data/stagesData";
+import { getLandRadiusAtAngle, getStageDef } from "../data/stagesData";
+import { TOWN_RADIUS } from "../data/worldContentData";
 import type { RealmDefinition, SceneryKey, SecretThemeOverride, StageDefinition } from "../types";
 import {
   CLOUD_FRAG,
@@ -9,14 +10,17 @@ import {
   GROUND_VERT,
   MOUNTAIN_FRAG,
   MOUNTAIN_VERT,
+  OCEAN_FRAG,
+  OCEAN_VERT,
 } from "./shaders/inkShaders";
 
 export class EnvironmentRenderer {
   private readonly groundMat: THREE.ShaderMaterial;
+  private readonly oceanMat: THREE.ShaderMaterial;
   private readonly cloudMatA: THREE.ShaderMaterial;
   private readonly cloudMatB: THREE.ShaderMaterial;
   private readonly mountainMats: THREE.ShaderMaterial[] = [];
-  private readonly mountainPlanes: Array<{ mesh: THREE.Mesh; px: number }> = [];
+  private readonly mountainPlanes: Array<{ mesh: THREE.Mesh; px: number; baseZ: number }> = [];
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly skyMesh: THREE.Mesh;
   private readonly inkSize = 2048;
@@ -36,10 +40,16 @@ export class EnvironmentRenderer {
   private stageDef: StageDefinition = getStageDef("terrace");
   private secretTheme: SecretThemeOverride | null = null;
   private townAtmosphere = false;
+  private activeRadius = ARENA_RADIUS;
+  private hasCoastalBay = true;
+  private sceneryBlockedFn: ((x: number, z: number) => boolean) | null = null;
   private readonly cPine = new THREE.Color("#FFFFFF");
   private readonly cPineFar = new THREE.Color("#CFC8B8");
   private readonly cSecondary = new THREE.Color("#C8CEBE");
   private readonly cRain = new THREE.Color("#9AAAB0");
+  private readonly cOceanDeep = new THREE.Color("#255A6B");
+  private readonly cOceanShallow = new THREE.Color("#4B8B8E");
+  private readonly cFoam = new THREE.Color("#DCE8E5");
   private lastDarkMix = 0;
   inCombat = false;
 
@@ -79,13 +89,14 @@ export class EnvironmentRenderer {
     this.inkTex.minFilter = THREE.LinearFilter;
     this.inkTex.magFilter = THREE.LinearFilter;
 
-    // 2. Floating Daoist terrace (终南古观)
+    // 2. Grand continent terrain (840u diameter combat / 370u town)
     this.groundMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uArenaRadius: { value: ARENA_RADIUS },
         uGroundStyle: { value: 0 },
         uRimStyle: { value: 0 },
+        uHasBay: { value: 1.0 },
         uCombatCalm: { value: 0.0 },
         uBaseColor: { value: new THREE.Color("#E5DEC9") },
         uSecondaryColor: { value: new THREE.Color("#C8CEBE") },
@@ -105,6 +116,31 @@ export class EnvironmentRenderer {
     const groundMesh = new THREE.Mesh(groundGeo, this.groundMat);
     groundMesh.position.y = 0;
     scene.add(groundMesh);
+
+    // 2b. Vast 3D Song-Yuan Ocean surrounding the continent & filling the southeast coastal bay (1 Draw Call!)
+    this.oceanMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uArenaRadius: { value: ARENA_RADIUS },
+        uRimStyle: { value: 0 },
+        uHasBay: { value: 1.0 },
+        uOceanDeep: { value: new THREE.Color("#255A6B") },
+        uOceanShallow: { value: new THREE.Color("#4B8B8E") },
+        uFoamColor: { value: new THREE.Color("#DCE8E5") },
+        uFogColor: { value: new THREE.Color("#DED7C6") },
+        uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
+      },
+      vertexShader: OCEAN_VERT,
+      fragmentShader: OCEAN_FRAG,
+      transparent: true,
+      depthWrite: false,
+    });
+    const oceanGeo = new THREE.PlaneGeometry(2200, 2200, 1, 1);
+    oceanGeo.rotateX(-Math.PI / 2);
+    const oceanMesh = new THREE.Mesh(oceanGeo, this.oceanMat);
+    oceanMesh.position.y = -1.42;
+    oceanMesh.renderOrder = 2;
+    scene.add(oceanMesh);
 
     // 3. Sky gradient dome
     this.skyMat = new THREE.ShaderMaterial({
@@ -132,17 +168,18 @@ export class EnvironmentRenderer {
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(480, 24, 16), this.skyMat);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1450, 24, 16), this.skyMat);
     scene.add(this.skyMesh);
 
-    // 4. Two layered rolling 3D ink-cloud seas beneath the expanded terrace
-    const cloudGeo = new THREE.PlaneGeometry(620, 620, 72, 72);
+    // 4. Two layered rolling outer-sea cloud seas framing the horizon without covering coastal surf
+    const cloudGeo = new THREE.PlaneGeometry(2100, 2100, 64, 64);
     cloudGeo.rotateX(-Math.PI / 2);
     this.cloudMatA = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uDrift: { value: 1.0 },
-        uOpacity: { value: 0.72 },
+        uOpacity: { value: 0.68 },
+        uArenaRadius: { value: ARENA_RADIUS },
         uColorA: { value: new THREE.Color("#DFD8C8") },
         uColorB: { value: new THREE.Color("#BEB8AA") },
       },
@@ -152,14 +189,15 @@ export class EnvironmentRenderer {
       depthWrite: false,
     });
     const cloudA = new THREE.Mesh(cloudGeo, this.cloudMatA);
-    cloudA.position.y = -1.75;
+    cloudA.position.y = -0.65;
     scene.add(cloudA);
 
     this.cloudMatB = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uDrift: { value: -0.58 },
-        uOpacity: { value: 0.9 },
+        uOpacity: { value: 0.85 },
+        uArenaRadius: { value: ARENA_RADIUS },
         uColorA: { value: new THREE.Color("#CFC8B8") },
         uColorB: { value: new THREE.Color("#A8A294") },
       },
@@ -169,14 +207,14 @@ export class EnvironmentRenderer {
       depthWrite: false,
     });
     const cloudB = new THREE.Mesh(cloudGeo.clone(), this.cloudMatB);
-    cloudB.position.y = -4.6;
+    cloudB.position.y = -4.8;
     scene.add(cloudB);
 
-    // 5. Three distant Mi-Fu misty mountain silhouette layers positioned beyond the north cliff with horizontal parallax
+    // 5. Three towering distant Mi-Fu misty mountain ranges well beyond the playable continent
     const layerSpecs = [
-      { z: -162, y: 15.5, w: 380, h: 46, op: 0.72, seed: 1.7, px: 0.22 },
-      { z: -196, y: 21.0, w: 470, h: 60, op: 0.56, seed: 4.3, px: 0.36 },
-      { z: -236, y: 27.5, w: 560, h: 76, op: 0.38, seed: 7.9, px: 0.50 },
+      { z: -520, y: 42, w: 1500, h: 140, op: 0.72, seed: 1.7, px: 0.20 },
+      { z: -610, y: 62, w: 1850, h: 190, op: 0.56, seed: 4.3, px: 0.34 },
+      { z: -710, y: 84, w: 2250, h: 250, op: 0.40, seed: 7.9, px: 0.48 },
     ];
     for (const s of layerSpecs) {
       const mMat = new THREE.ShaderMaterial({
@@ -194,11 +232,11 @@ export class EnvironmentRenderer {
       this.mountainMats.push(mMat);
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.h), mMat);
       plane.position.set(0, s.y, s.z);
-      this.mountainPlanes.push({ mesh: plane, px: s.px });
+      this.mountainPlanes.push({ mesh: plane, px: s.px, baseZ: s.z });
       scene.add(plane);
     }
 
-    // 6. De-symmetrized staggered realm & horizon scenery batched into 2 InstancedMesh (only 2 drawCalls total!)
+    // 6. Grand-world staggered flora & landmarks batched into 2 InstancedMesh (150 near + 64 horizon = 2 drawCalls!)
     this.pineMatNear = new THREE.MeshBasicMaterial({
       map: pineTexture,
       color: new THREE.Color("#FFFFFF"),
@@ -218,15 +256,15 @@ export class EnvironmentRenderer {
     const baseSceneryGeo = new THREE.PlaneGeometry(1, 1);
     baseSceneryGeo.translate(0, 0.44, 0);
 
-    this.innerInst = new THREE.InstancedMesh(baseSceneryGeo, this.pineMatNear, 44);
+    this.innerInst = new THREE.InstancedMesh(baseSceneryGeo, this.pineMatNear, 150);
     this.innerInst.renderOrder = 13;
     this.innerInst.frustumCulled = false;
     scene.add(this.innerInst);
 
-    this.outerInst = new THREE.InstancedMesh(baseSceneryGeo, this.pineMatFar, 28);
+    this.outerInst = new THREE.InstancedMesh(baseSceneryGeo, this.pineMatFar, 64);
     this.outerInst.frustumCulled = false;
     scene.add(this.outerInst);
-    this.rebuildSceneryLayout(this.stageDef);
+    this.rebuildSceneryLayout(this.stageDef, ARENA_RADIUS, true);
 
     // 7. 3D slanted soft misty rain streaks (subtle ink-wash rainfall)
     this.rainPositions = new Float32Array(this.rainCount * 6);
@@ -295,144 +333,82 @@ export class EnvironmentRenderer {
     return this.lastDarkMix;
   }
 
-  private rebuildSceneryLayout(stage: StageDefinition): void {
+  private rebuildSceneryLayout(stage: StageDefinition, activeRadius = this.activeRadius, hasBay = this.hasCoastalBay): void {
+    this.activeRadius = activeRadius;
+    this.hasCoastalBay = hasBay;
     const dummy = new THREE.Object3D();
-    const innerCount = 44;
+    const innerCount = 150;
+    const isTown = activeRadius <= TOWN_RADIUS + 5;
+    const rim = isTown ? 0 : stage.rimStyle;
+    const scaleFactor = activeRadius / 420;
     const mode = stage.layoutMode;
 
-    const place = (i: number, x: number, z: number, size: number, yOff = -0.35) => {
-      dummy.position.set(x, yOff + ((i % 3) * 0.14), z);
-      dummy.rotation.set(0, Math.sin(i * 1.7) * 0.16, 0);
-      dummy.scale.set(i % 2 === 0 ? size : -size, size, 1);
+    let placed = 0;
+    const tryPlace = (x: number, z: number, size: number, yOff = -0.35, idx = placed) => {
+      if (placed >= innerCount) return;
+      const dist = Math.hypot(x, z);
+      if (dist < (isTown ? 32 : 28)) return;
+      const ang = Math.atan2(z, x);
+      const landLim = getLandRadiusAtAngle(ang, rim, activeRadius, hasBay) - 10;
+      if (dist > landLim) return;
+      // Avoid blocking north main avenue near central dais/spawns
+      if (Math.abs(x) < 15 && z > -24 && z < 24) return;
+      if (this.sceneryBlockedFn && this.sceneryBlockedFn(x, z)) return;
+      dummy.position.set(x, yOff + ((idx % 3) * 0.14), z);
+      dummy.rotation.set(0, Math.sin(idx * 1.7) * 0.18, 0);
+      dummy.scale.set(idx % 2 === 0 ? size : -size, size, 1);
       dummy.updateMatrix();
-      this.innerInst.setMatrixAt(i, dummy.matrix);
+      this.innerInst.setMatrixAt(placed++, dummy.matrix);
     };
 
-    if (mode === "winding_grove") {
-      // Organic groves framing winding bamboo trails / shattered abyss islands
-      for (let i = 0; i < innerCount; i++) {
-        const t = (i / innerCount) * 2 - 1;
-        const lane = i % 2 === 0 ? -1 : 1;
-        const ring = 26 + ((i * 17) % 78);
-        const a = t * Math.PI + lane * 0.25 + Math.sin(i * 2.9) * 0.18;
-        const x = Math.cos(a) * ring;
-        const z = Math.sin(a) * ring;
-        const nudge = Math.abs(x) < 12 && Math.abs(z) < 22 ? 22 * lane : 0;
-        place(i, x + nudge, z, 6.2 + ((i * 5) % 5) * 1.05);
+    for (let i = 0; i < 320 && placed < innerCount; i++) {
+      const golden = i * 2.3999632;
+      const t = (i + 0.5) / 320;
+      let rBase = Math.sqrt(t) * (activeRadius - 14);
+      let ang = golden;
+      if (mode === "bridge_corridor" || mode === "cross_avenue") {
+        // Cluster slightly away from central cross roads
+        const armMod = Math.abs(Math.sin(ang * 2.0));
+        if (armMod < 0.14) ang += 0.22;
+      } else if (mode === "nine_palace") {
+        rBase = (0.18 + ((i % 7) / 7) * 0.78) * (activeRadius - 18);
+      } else if (mode === "rift_flanks") {
+        rBase = (0.16 + ((i % 9) / 9) * 0.80) * (activeRadius - 16);
       }
-    } else if (mode === "rift_flanks") {
-      // Flank the diagonal sword chasms / magma caldera ring dramatically
-      for (let i = 0; i < innerCount; i++) {
-        const band = i % 3;
-        const side = i % 2 === 0 ? 1 : -1;
-        if (band === 0) {
-          const d = -96 + ((i / 3) / (innerCount / 3)) * 192;
-          const ox = d * 0.57 + side * (16 + ((i * 7) % 18));
-          const oz = -d * 0.82 + side * 8;
-          place(i, ox, oz, 7.2 + (i % 4) * 1.25, -0.4);
-        } else {
-          const a = (i / innerCount) * Math.PI * 2 + 0.3;
-          const r = 34 + (i % 4) * 19;
-          place(i, Math.cos(a) * r, Math.sin(a) * r, 6.6 + (i % 3) * 1.6);
-        }
-      }
-    } else if (mode === "bridge_corridor") {
-      // Sentinels lining the 4 causeways over the Blood Sea
-      for (let i = 0; i < innerCount; i++) {
-        const arm = i % 4;
-        const side = Math.floor(i / 4) % 2 === 0 ? 1 : -1;
-        const step = 28 + Math.floor(i / 8) * 17;
-        const lat = 10.5 * side;
-        let x = 0;
-        let z = 0;
-        if (arm === 0) { x = lat; z = -step; }
-        else if (arm === 1) { x = lat; z = step; }
-        else if (arm === 2) { x = -step; z = lat; }
-        else { x = step; z = lat; }
-        place(i, x, z, 7.8 + (i % 3) * 1.4, -0.35);
-      }
-    } else if (mode === "nine_palace") {
-      // Symmetrical palace colonnade framing octagonal jade courts (kept clear of center combat!)
-      for (let i = 0; i < innerCount; i++) {
-        if (i < 8) {
-          const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-          place(i, Math.cos(a) * 44, Math.sin(a) * 44, 7.6, -0.3);
-        } else if (i < 24) {
-          const a = ((i - 8) / 16) * Math.PI * 2;
-          place(i, Math.cos(a) * 72, Math.sin(a) * 72, 8.6 + (i % 2) * 1.2, -0.35);
-        } else {
-          const a = ((i - 24) / 20) * Math.PI * 2 + 0.14;
-          place(i, Math.cos(a) * 104, Math.sin(a) * 104, 9.4 + (i % 3) * 1.1, -0.4);
-        }
-      }
-    } else if (mode === "cross_avenue") {
-      // Towering astrolabe / chaos monoliths framing the 4-way celestial cross (well clear of player)
-      for (let i = 0; i < innerCount; i++) {
-        if (i < 16) {
-          const arm = i % 4;
-          const pair = Math.floor(i / 4) % 2 === 0 ? 1 : -1;
-          const d = 44 + Math.floor(i / 8) * 34;
-          const off = 14.5 * pair;
-          const x = arm < 2 ? off : (arm === 2 ? -d : d);
-          const z = arm < 2 ? (arm === 0 ? -d : d) : off;
-          place(i, x, z, 7.4 + (i % 2) * 1.2, -0.35);
-        } else {
-          const q = (i - 16) % 4;
-          const k = Math.floor((i - 16) / 4);
-          const a = q * (Math.PI / 2) + 0.36 + (k * 0.14);
-          const r = 62 + (k % 3) * 18;
-          place(i, Math.cos(a) * r, Math.sin(a) * r, 7.0 + (k % 3) * 1.2, -0.35);
-        }
-      }
-    } else {
-      // ring_roads (default classic Song-Yuan clustered horizon)
-      const clusters: Array<{ sector: number; dist: number; count: number }> = [
-        { sector: 5.5, dist: 36, count: 3 },
-        { sector: 6.5, dist: 36, count: 3 },
-        { sector: 1.5, dist: 36, count: 3 },
-        { sector: 3.5, dist: 36, count: 3 },
-        { sector: 0.5, dist: 68, count: 3 },
-        { sector: 2.5, dist: 68, count: 3 },
-        { sector: 4.5, dist: 68, count: 3 },
-        { sector: 7.5, dist: 68, count: 3 },
-        { sector: 3.45, dist: 70, count: 4 },
-        { sector: 1.45, dist: 104, count: 3 },
-        { sector: 3.55, dist: 104, count: 3 },
-        { sector: 5.45, dist: 104, count: 3 },
-        { sector: 6.55, dist: 104, count: 3 },
-        { sector: 7.45, dist: 102, count: 4 },
-      ];
-      let idx = 0;
-      for (let c = 0; c < clusters.length; c++) {
-        const cl = clusters[c];
-        const baseAng = cl.sector * (Math.PI / 4) + Math.sin(c * 2.3) * 0.04;
-        const cx = Math.cos(baseAng) * cl.dist;
-        const cz = Math.sin(baseAng) * cl.dist;
-        for (let j = 0; j < cl.count && idx < innerCount; j++) {
-          const subAng = j * 2.15 + c * 1.3;
-          const spread = j === 0 ? 0 : 2.3 + ((c + j) % 3) * 1.1;
-          const size = 5.8 + (((c * 5 + j * 3) % 5) / 4) * 3.8;
-          place(idx, cx + Math.cos(subAng) * spread, cz + Math.sin(subAng) * spread, size);
-          idx++;
-        }
-      }
+      const x = Math.cos(ang) * rBase;
+      const z = Math.sin(ang) * rBase;
+      const baseSize = isTown ? 8.2 : 10.5;
+      const size = (baseSize + (i % 5) * 1.85) * (isTown ? 1.0 : Math.max(0.75, scaleFactor * 0.95 + 0.18));
+      tryPlace(x, z, size, -0.35, i);
     }
+    this.innerInst.count = placed;
     this.innerInst.instanceMatrix.needsUpdate = true;
 
-    const outerCount = 28;
+    const outerCount = 64;
+    let oPlaced = 0;
     for (let i = 0; i < outerCount; i++) {
-      const jitter = Math.cos(i * 2.7) * 0.045;
-      const ang = -Math.PI * 1.12 + (i / (outerCount - 1)) * Math.PI * 1.24 + jitter;
-      const rimR = getArenaRadiusAtAngle(ang, stage.rimStyle, ARENA_RADIUS);
-      const dist = rimR - 4.0 + (i % 3) * 4.5;
-      const size = 13.5 + ((i * 3) % 4) * 1.65;
-      dummy.position.set(Math.cos(ang) * dist, -0.75 + ((i * 2) % 3) * 0.45, Math.sin(ang) * dist);
-      dummy.rotation.set(0, Math.cos(i * 2.1) * 0.16, 0);
+      const jitter = Math.cos(i * 2.7) * 0.04;
+      const ang = -Math.PI + (i / outerCount) * Math.PI * 2 + jitter;
+      const landR = getLandRadiusAtAngle(ang, rim, activeRadius, hasBay);
+      const dist = landR - 6.0 - (i % 3) * 8.0;
+      if (dist < 24) continue;
+      const ox = Math.cos(ang) * dist;
+      const oz = Math.sin(ang) * dist;
+      if (this.sceneryBlockedFn && this.sceneryBlockedFn(ox, oz)) continue;
+      const size = (isTown ? 15.0 : 22.0) + ((i * 3) % 4) * 3.5;
+      dummy.position.set(ox, -0.65 + ((i * 2) % 3) * 0.5, oz);
+      dummy.rotation.set(0, Math.cos(i * 2.1) * 0.18, 0);
       dummy.scale.set(i % 2 === 1 ? size : -size, size, 1);
       dummy.updateMatrix();
-      this.outerInst.setMatrixAt(i, dummy.matrix);
+      this.outerInst.setMatrixAt(oPlaced++, dummy.matrix);
     }
+    this.outerInst.count = oPlaced;
     this.outerInst.instanceMatrix.needsUpdate = true;
+  }
+
+  syncSceneryWithMap(worldMap: { isSceneryBlocked: (x: number, z: number) => boolean }): void {
+    this.sceneryBlockedFn = (x, z) => worldMap.isSceneryBlocked(x, z);
+    this.rebuildSceneryLayout(this.stageDef, this.activeRadius, this.hasCoastalBay);
   }
 
   paintSplatter(worldX: number, worldZ: number, radius: number, color: string): void {
@@ -461,6 +437,20 @@ export class EnvironmentRenderer {
     this.inkTex.needsUpdate = true;
   }
 
+  private syncWorldRadiusUniforms(radius: number, rimStyle: number, hasBay: boolean): void {
+    this.activeRadius = radius;
+    this.hasCoastalBay = hasBay;
+    const bayF = hasBay ? 1.0 : 0.0;
+    this.groundMat.uniforms.uArenaRadius.value = radius;
+    this.groundMat.uniforms.uRimStyle.value = rimStyle;
+    this.groundMat.uniforms.uHasBay.value = bayF;
+    this.oceanMat.uniforms.uArenaRadius.value = radius;
+    this.oceanMat.uniforms.uRimStyle.value = rimStyle;
+    this.oceanMat.uniforms.uHasBay.value = bayF;
+    this.cloudMatA.uniforms.uArenaRadius.value = radius;
+    this.cloudMatB.uniforms.uArenaRadius.value = radius;
+  }
+
   applySecretTheme(override: SecretThemeOverride | null): void {
     this.secretTheme = override;
     if (override) {
@@ -470,14 +460,19 @@ export class EnvironmentRenderer {
       this.pineMatNear.needsUpdate = true;
       this.pineMatFar.map = tex;
       this.pineMatFar.needsUpdate = true;
+      const rim = override.rimStyle ?? this.stageDef.rimStyle;
       this.groundMat.uniforms.uGroundStyle.value = override.groundStyle ?? this.stageDef.groundStyle;
-      this.groundMat.uniforms.uRimStyle.value = override.rimStyle ?? this.stageDef.rimStyle;
       this.groundMat.uniforms.uSecondaryColor.value.set(override.tintSecondary);
-      this.rebuildSceneryLayout({
-        ...this.stageDef,
-        layoutMode: override.layoutMode ?? this.stageDef.layoutMode,
-        rimStyle: override.rimStyle ?? this.stageDef.rimStyle,
-      });
+      this.syncWorldRadiusUniforms(ARENA_RADIUS, rim, true);
+      this.rebuildSceneryLayout(
+        {
+          ...this.stageDef,
+          layoutMode: override.layoutMode ?? this.stageDef.layoutMode,
+          rimStyle: rim,
+        },
+        ARENA_RADIUS,
+        true
+      );
       this.lastDarkMix = override.baseDarkness;
       if (
         override.weatherStyle === "snowflakes" ||
@@ -501,9 +496,9 @@ export class EnvironmentRenderer {
       this.pineMatFar.map = tex;
       this.pineMatFar.needsUpdate = true;
       this.groundMat.uniforms.uGroundStyle.value = 0;
-      this.groundMat.uniforms.uRimStyle.value = 0;
       this.groundMat.uniforms.uSecondaryColor.value.set("#CBD2BF");
-      this.rebuildSceneryLayout(getStageDef("terrace"));
+      this.syncWorldRadiusUniforms(TOWN_RADIUS, 0, true);
+      this.rebuildSceneryLayout(getStageDef("terrace"), TOWN_RADIUS, true);
       this.rainMat.opacity = 0;
       this.rainLines.visible = false;
       this.lastDarkMix = 0;
@@ -523,9 +518,9 @@ export class EnvironmentRenderer {
     this.pineMatFar.map = tex;
     this.pineMatFar.needsUpdate = true;
     this.groundMat.uniforms.uGroundStyle.value = stage.groundStyle;
-    this.groundMat.uniforms.uRimStyle.value = stage.rimStyle;
     this.groundMat.uniforms.uSecondaryColor.value.set(stage.tintSecondary);
-    this.rebuildSceneryLayout(stage);
+    this.syncWorldRadiusUniforms(ARENA_RADIUS, stage.rimStyle, true);
+    this.rebuildSceneryLayout(stage, ARENA_RADIUS, true);
     this.lastDarkMix = stage.baseDarkness;
     // Reset stale rain tint/opacity cleanly on particle-only weather styles
     if (stage.weatherStyle === "snowflakes" || stage.weatherStyle === "rising_embers" || stage.weatherStyle === "ghost_wisps" || stage.weatherStyle === "lotus_petals") {
@@ -547,11 +542,14 @@ export class EnvironmentRenderer {
     dirLight: THREE.DirectionalLight
   ): number {
     this.groundMat.uniforms.uTime.value = elapsed;
+    this.oceanMat.uniforms.uTime.value = elapsed;
+    this.oceanMat.uniforms.uPlayerPos.value.set(playerX, 0, playerZ);
     this.cloudMatA.uniforms.uTime.value = elapsed;
     this.cloudMatB.uniforms.uTime.value = elapsed;
     this.skyMesh.position.set(playerX, 0, playerZ);
     for (const mp of this.mountainPlanes) {
       mp.mesh.position.x = playerX * mp.px;
+      mp.mesh.position.z = mp.baseZ + playerZ * 0.25;
     }
 
     // Gradually fade ink splatter on Xuan paper to preserve quiet negative space
@@ -585,6 +583,37 @@ export class EnvironmentRenderer {
     const skyT = this.cSkyTop.set(this.townAtmosphere ? "#C9D0CE" : sr ? sr.tintSky : st.tintSky);
     const skyH = this.cSkyHor.set(this.townAtmosphere ? "#F1E9D7" : sr ? sr.tintHorizon : st.tintHorizon);
     this.cSecondary.set(this.townAtmosphere ? "#CBD2BF" : sr ? sr.tintSecondary : st.tintSecondary);
+
+    // Biome-specific ocean palette (沧溟青蓝 / 赤海血浪 / 寒潭玄冰 / 星陨星海)
+    if (this.townAtmosphere) {
+      this.cOceanDeep.set("#285D6E");
+      this.cOceanShallow.set("#57989C");
+      this.cFoam.set("#E4ECE9");
+    } else if (sr?.groundStyle === 4) {
+      this.cOceanDeep.set("#360F16");
+      this.cOceanShallow.set("#72202B");
+      this.cFoam.set("#CF8E8A");
+    } else if (sr?.groundStyle === 7) {
+      this.cOceanDeep.set("#1F6B66");
+      this.cOceanShallow.set("#52A69A");
+      this.cFoam.set("#E4F4EE");
+    } else if (st.world === "demon" && !sr) {
+      this.cOceanDeep.set(st.id === "lava_hell" ? "#4A180E" : st.id === "blood_sea" ? "#3B1018" : "#18142E");
+      this.cOceanShallow.set(st.id === "lava_hell" ? "#9C3414" : st.id === "blood_sea" ? "#7C202D" : "#38285E");
+      this.cFoam.set(st.id === "lava_hell" ? "#F0AA5E" : "#CCA2A6");
+    } else if (st.world === "divine" || (sr?.groundStyle ?? -1) >= 9) {
+      this.cOceanDeep.set("#121B3A");
+      this.cOceanShallow.set("#2C457A");
+      this.cFoam.set("#CFDFF2");
+    } else if (st.id === "frost_abyss") {
+      this.cOceanDeep.set("#1B3F56");
+      this.cOceanShallow.set("#4C88A8");
+      this.cFoam.set("#E6F2F8");
+    } else {
+      this.cOceanDeep.set("#235568");
+      this.cOceanShallow.set("#4D8E92");
+      this.cFoam.set("#DCE8E5");
+    }
 
     // Cultivation realm modulates mood/storm contrast instead of washing every map into identical grey
     if (!this.townAtmosphere && !sr) {
@@ -620,6 +649,10 @@ export class EnvironmentRenderer {
     this.groundMat.uniforms.uSecondaryColor.value.lerp(this.cSecondary, smooth);
     this.groundMat.uniforms.uAccentColor.value.lerp(gAcc, smooth);
     this.groundMat.uniforms.uFogColor.value.lerp(fog, smooth);
+    this.oceanMat.uniforms.uOceanDeep.value.lerp(this.cOceanDeep, smooth);
+    this.oceanMat.uniforms.uOceanShallow.value.lerp(this.cOceanShallow, smooth);
+    this.oceanMat.uniforms.uFoamColor.value.lerp(this.cFoam, smooth);
+    this.oceanMat.uniforms.uFogColor.value.lerp(fog, smooth);
     const targetCalm = this.inCombat ? 1.0 : 0.0;
     this.groundMat.uniforms.uCombatCalm.value +=
       (targetCalm - this.groundMat.uniforms.uCombatCalm.value) * Math.min(1, dt * 4.0);
@@ -647,14 +680,14 @@ export class EnvironmentRenderer {
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.lerp(fog, smooth);
       const baseFogD = this.townAtmosphere
-        ? 0.0044
+        ? 0.0019
         : sr
-          ? sr.baseDarkness > 0.4 ? 0.0072 : 0.0056
+          ? sr.baseDarkness > 0.4 ? 0.0031 : 0.0023
           : st.world === "divine"
-            ? 0.0056
+            ? 0.0022
             : st.world === "demon"
-              ? 0.0074
-              : THREE.MathUtils.lerp(realm.fogDensity, nextRealm.fogDensity, blend);
+              ? 0.0032
+              : 0.0024;
       scene.fog.density += (baseFogD - scene.fog.density) * smooth;
     }
 

@@ -1,5 +1,5 @@
 import { ARTS_DATA } from "../data/artsData";
-import { getArenaRadiusAtAngle } from "../data/stagesData";
+import { getLandRadiusAtAngle } from "../data/stagesData";
 import type { CavePanelTab, HudSnapshot, MapOverlayData, NpcId } from "../types";
 import { renderSkillIcon } from "./skillIcons";
 
@@ -22,6 +22,8 @@ export interface HudOverlayHandlers {
   onToggleFullMap?: () => void;
   onTownMapNpcClick?: (id: NpcId) => void;
   onTownMapPortalClick?: () => void;
+  onToggleSwordFlight?: () => void;
+  onMapTeleport?: (x: number, z: number, label: string) => void;
 }
 
 const TOWN_QUICK_TABS: Array<{ id: CavePanelTab; label: string }> = [
@@ -49,6 +51,7 @@ export class HudOverlay {
   private readonly townDiffBadge: HTMLSpanElement;
   private readonly questCard: HTMLDivElement;
   private readonly interactBtn: HTMLButtonElement;
+  private readonly flightBtn: HTMLButtonElement;
   private readonly pitchBtn: HTMLButtonElement;
   private readonly mapBtn: HTMLButtonElement;
   private readonly timerEl: HTMLDivElement;
@@ -128,15 +131,16 @@ export class HudOverlay {
       <div class="hud-top-right">
         <button class="hud-action-pill is-boss pointer-on" data-hud-summon-boss style="display:none" title="敲响讨伐钟直接迎战章节首领 (B)">敲钟讨伐 (B)</button>
         <button class="hud-action-pill is-extract pointer-on" data-hud-extract style="display:none" title="满载归山并保留全部收获 (G)">满载归山 (G)</button>
+        <button class="hud-flight-pill pointer-on" data-hud-flight title="御剑疾行 · 2.3倍速乘风掠海 (C 切换 / Shift 长按)">御剑 (C)</button>
         <button class="hud-pitch-pill pointer-on" data-hud-pitch title="切换镜头俯角 (V) / 滚轮缩放">视角 · 国画近景 (V)</button>
-        <button class="hud-map-pill pointer-on" data-hud-fullmap title="展开山河堪舆全图 (Tab)">山河图 (Tab)</button>
+        <button class="hud-map-pill pointer-on" data-hud-fullmap title="展开山河沧溟全图 (Tab)">山河图 (Tab)</button>
         <div class="hud-pill" data-kills>斩妖 0</div>
         <div class="hud-pill" data-timer>讨伐 0%</div>
         <button class="seal-btn pointer-on" data-mute title="静音 (M)">音</button>
         <button class="seal-btn pointer-on" data-pause title="暂停/难度调节 (P)">歇</button>
       </div>
 
-      <div class="ink-compass-wrap pointer-on" data-compass-wrap title="点击展开山河堪舆全图 (Tab)">
+      <div class="ink-compass-wrap pointer-on" data-compass-wrap title="点击展开山河沧溟全图 (Tab)">
         <canvas class="ink-compass-canvas" data-compass width="208" height="208"></canvas>
         <div class="ink-compass-tag" data-compass-tag>云深仙镇</div>
       </div>
@@ -154,17 +158,17 @@ export class HudOverlay {
       </div>
 
       <div class="hud-bottom-right" data-hint>
-        WASD 行云 · 停步 止水 · Space 拔剑 · E/Q 祭宝
+        WASD 行云 · C/Shift 御剑 · F 探洞/开箱 · Tab 山河图
       </div>
 
       <div class="full-map-overlay pointer-on" data-fullmap-overlay style="display:none">
         <div class="full-map-panel">
           <div class="full-map-head">
-            <div class="full-map-title" data-fullmap-title>山河堪舆全图</div>
+            <div class="full-map-title" data-fullmap-title>山河沧溟全图</div>
             <button type="button" class="pace-btn full-map-close" data-fullmap-close>× 关闭 (Tab / Esc)</button>
           </div>
           <div class="full-map-body">
-            <canvas class="full-map-canvas" data-fullmap-canvas width="580" height="580"></canvas>
+            <canvas class="full-map-canvas" data-fullmap-canvas width="660" height="660"></canvas>
           </div>
           <div class="full-map-legend" data-fullmap-legend></div>
         </div>
@@ -181,6 +185,7 @@ export class HudOverlay {
     this.townDiffBadge = this.root.querySelector("[data-town-diff]")!;
     this.questCard = this.root.querySelector("[data-quest-card]")!;
     this.interactBtn = this.root.querySelector("[data-interact-btn]")!;
+    this.flightBtn = this.root.querySelector("[data-hud-flight]")!;
     this.pitchBtn = this.root.querySelector("[data-hud-pitch]")!;
     this.mapBtn = this.root.querySelector("[data-hud-fullmap]")!;
     this.timerEl = this.root.querySelector("[data-timer]")!;
@@ -212,6 +217,7 @@ export class HudOverlay {
     this.pauseBtn.addEventListener("click", () => this.onTogglePause());
     this.summonBtn.addEventListener("click", () => this.handlers.onSummonBoss?.());
     this.extractBtn.addEventListener("click", () => this.handlers.onExtract?.());
+    this.flightBtn.addEventListener("click", () => this.handlers.onToggleSwordFlight?.());
     this.pitchBtn.addEventListener("click", () => this.handlers.onCycleCameraPitch?.());
     this.mapBtn.addEventListener("click", () => this.handlers.onToggleFullMap?.());
     this.interactBtn.addEventListener("click", () => this.handlers.onInteract?.());
@@ -237,28 +243,60 @@ export class HudOverlay {
   private handleFullMapClick(e: MouseEvent): void {
     const md = this.lastMapData;
     const c = this.lastCompass;
-    if (!md || !c || !md.isTown) return;
+    if (!md || !c) return;
     const rect = this.fullMapCanvas.getBoundingClientRect();
     const cx = this.fullMapCanvas.width * 0.5;
     const cy = this.fullMapCanvas.height * 0.5;
-    const mapR = 236;
+    const mapR = 268;
     const scale = mapR / c.arenaRadius;
     const mx = ((e.clientX - rect.left) / rect.width) * this.fullMapCanvas.width;
     const my = ((e.clientY - rect.top) / rect.height) * this.fullMapCanvas.height;
 
-    if (md.portal) {
-      const px = cx + md.portal.x * scale;
-      const py = cy + md.portal.z * scale;
-      if (Math.hypot(mx - px, my - py) <= 28) {
-        this.handlers.onTownMapPortalClick?.();
+    if (md.isTown) {
+      if (md.portal) {
+        const px = cx + md.portal.x * scale;
+        const py = cy + md.portal.z * scale;
+        if (Math.hypot(mx - px, my - py) <= 24) {
+          this.handlers.onTownMapPortalClick?.();
+          return;
+        }
+      }
+      for (const npc of md.npcs) {
+        const nx = cx + npc.x * scale;
+        const ny = cy + npc.z * scale;
+        if (Math.hypot(mx - nx, my - ny) <= 18) {
+          this.handlers.onTownMapNpcClick?.(npc.id);
+          return;
+        }
+      }
+    }
+
+    // Priority 3: Secret caves (teleport to entrance!)
+    for (const cave of md.caves) {
+      const cvx = cx + cave.x * scale;
+      const cvy = cy + cave.z * scale;
+      if (Math.hypot(mx - cvx, my - cvy) <= 26) {
+        this.handlers.onMapTeleport?.(cave.x, cave.z, cave.name);
         return;
       }
     }
-    for (const npc of md.npcs) {
-      const nx = cx + npc.x * scale;
-      const ny = cy + npc.z * scale;
-      if (Math.hypot(mx - nx, my - ny) <= 24) {
-        this.handlers.onTownMapNpcClick?.(npc.id);
+    // Priority 4: Named regions
+    for (const reg of md.regions) {
+      const rx = cx + reg.x * scale;
+      const ry = cy + reg.z * scale;
+      if (Math.hypot(mx - rx, my - ry) <= 34) {
+        this.handlers.onMapTeleport?.(reg.x, reg.z, reg.name);
+        return;
+      }
+    }
+    // Priority 5: Any platform / pier deck
+    for (const p of md.platforms) {
+      const px = cx + (p.x - p.rx) * scale;
+      const py = cy + (p.z - p.rz) * scale;
+      const pw = Math.max(20, p.rx * 2 * scale);
+      const ph = Math.max(20, p.rz * 2 * scale);
+      if (mx >= px - 6 && mx <= px + pw + 6 && my >= py - 6 && my <= py + ph + 6) {
+        this.handlers.onMapTeleport?.(p.x, p.z, p.name);
         return;
       }
     }
@@ -372,6 +410,9 @@ export class HudOverlay {
       }
     }
 
+    this.flightBtn.style.display = isTown || snap.mode === "playing" ? "inline-flex" : "none";
+    this.flightBtn.classList.toggle("is-active", Boolean(snap.swordFlight));
+    this.flightBtn.textContent = snap.swordFlight ? "御剑中 (C)" : "御剑 (C)";
     this.pitchBtn.textContent = `视角 · ${snap.cameraPitchLabel ?? "国画近景"} (V)`;
     this.mapBtn.style.display = isTown || snap.mode === "playing" ? "inline-flex" : "none";
     this.muteBtn.textContent = snap.muted ? "静" : "音";
@@ -515,20 +556,20 @@ export class HudOverlay {
     }
 
     if (isTown) {
-      this.stateHint.textContent = "WASD 镇中漫步 · F 交谈/传送 · V 视角 · Tab 堪舆图";
+      this.stateHint.textContent = "WASD 镇中漫步 · C/Shift 御剑 · F 交谈/探洞 · Tab 山河图";
     } else if (snap.mode === "paused") {
       this.stateHint.textContent = "已入禅歇 · 可调节难度与视角 · 按 P 继续";
     } else if (snap.swordIntent >= 0.99) {
-      this.stateHint.textContent = "剑意圆满 · Space 拔剑 · E/Q 祭宝 · V 视角";
+      this.stateHint.textContent = "剑意圆满 · Space 拔剑 · E/Q 祭宝 · C 御剑";
     } else if (snap.runKind === "secret_realm") {
-      this.stateHint.textContent = "秘境刷宝中 · E/Q 祭宝 · Tab 堪舆图 · G 满载归山";
+      this.stateHint.textContent = "秘境刷宝中 · C/Shift 御剑 · Tab 缩地 · G 归山";
     } else {
-      this.stateHint.textContent = "WASD 行云 · F 开箱/敲钟 · V 视角 · Tab 堪舆图";
+      this.stateHint.textContent = "WASD 行云 · C/Shift 御剑 · F 探洞/开箱 · Tab 山河图";
     }
 
     this.drawCompass(snap.compass, snap.mapOverlayData, snap.currentRegionName);
 
-    // Tab Full-Screen Translucent Ink World Map (NO Fog of War)
+    // Tab Full-Screen Translucent Ink World Map (strictly NO Fog of War)
     const showFullMap = Boolean(snap.fullMapOpen) && (isTown || snap.mode === "playing");
     this.fullMapOverlay.style.display = showFullMap ? "flex" : "none";
     if (showFullMap && snap.mapOverlayData) {
@@ -536,16 +577,19 @@ export class HudOverlay {
     }
   }
 
-  private traceRimPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, rimStyle: number, rBase: number): void {
+  private traceRimPath(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rimStyle: number,
+    rBase: number,
+    hasBay = true
+  ): void {
     ctx.beginPath();
-    if (rimStyle === 0) {
-      ctx.arc(cx, cy, rBase, 0, Math.PI * 2);
-      return;
-    }
-    const segs = rimStyle === 2 ? 8 : 64;
+    const segs = 96;
     for (let i = 0; i <= segs; i++) {
-      const a = rimStyle === 2 ? (i / segs) * Math.PI * 2 + Math.PI / 8 : (i / segs) * Math.PI * 2;
-      const r = getArenaRadiusAtAngle(a, rimStyle, rBase);
+      const a = (i / segs) * Math.PI * 2;
+      const r = getLandRadiusAtAngle(a, rimStyle, rBase, hasBay);
       const x = cx + Math.cos(a) * r;
       const y = cy + Math.sin(a) * r;
       if (i === 0) ctx.moveTo(x, y);
@@ -567,82 +611,72 @@ export class HudOverlay {
     const mapR = 78;
     const scale = mapR / c.arenaRadius;
     const isDark = c.isDarkScene;
+    const hasBay = md?.hasCoastalBay ?? true;
 
     this.compassWrap.classList.toggle("is-dark", isDark);
     ctx.clearRect(0, 0, W, H);
 
     ctx.save();
+    // Outer ocean fill inside circular compass bezel
     ctx.beginPath();
-    ctx.arc(cx, cy, 96, 0, Math.PI * 2);
-    ctx.fillStyle = isDark ? "rgba(18, 22, 30, 0.80)" : "rgba(239, 232, 214, 0.86)";
+    ctx.arc(cx, cy, 94, 0, Math.PI * 2);
+    ctx.fillStyle = md?.oceanColor ?? (isDark ? "#18243E" : "#2D6C7C");
     ctx.fill();
-    ctx.strokeStyle = isDark ? "rgba(218, 180, 96, 0.62)" : "rgba(62, 54, 42, 0.52)";
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = isDark ? "rgba(218, 180, 96, 0.72)" : "rgba(62, 54, 42, 0.62)";
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, 90, 0, Math.PI * 2);
-    ctx.strokeStyle = isDark ? "rgba(218, 180, 96, 0.28)" : "rgba(166, 134, 62, 0.34)";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    this.traceRimPath(ctx, cx, cy, c.rimStyle, mapR);
+    // Continent silhouette with SE Cangming bay & surf highlight
+    this.traceRimPath(ctx, cx, cy, c.rimStyle, mapR, hasBay);
     ctx.fillStyle = md?.isTown
-      ? "rgba(196, 206, 186, 0.56)"
+      ? "rgba(220, 224, 206, 0.96)"
       : c.world === "divine"
-        ? "rgba(42, 58, 92, 0.62)"
+        ? "rgba(44, 62, 98, 0.94)"
         : c.world === "demon"
-          ? "rgba(74, 34, 38, 0.58)"
+          ? "rgba(76, 36, 40, 0.94)"
           : c.world === "immortal"
-            ? "rgba(148, 200, 198, 0.38)"
+            ? "rgba(156, 206, 202, 0.92)"
             : isDark
-              ? "rgba(48, 58, 70, 0.58)"
-              : "rgba(210, 202, 182, 0.58)";
+              ? "rgba(52, 60, 72, 0.94)"
+              : "rgba(226, 218, 198, 0.96)";
     ctx.fill();
-    ctx.strokeStyle = isDark ? "rgba(232, 198, 118, 0.72)" : "rgba(46, 86, 82, 0.68)";
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "rgba(232, 244, 242, 0.85)";
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Elevated platforms & solid obstacles (always visible, NO fog of war)
+    // Platforms, piers & major landmarks (always visible, NO Fog of War)
     if (md) {
       for (const p of md.platforms) {
-        ctx.fillStyle = isDark ? "rgba(218, 184, 108, 0.26)" : "rgba(116, 108, 90, 0.32)";
-        ctx.strokeStyle = isDark ? "rgba(232, 198, 118, 0.52)" : "rgba(62, 56, 44, 0.5)";
-        ctx.lineWidth = 1;
+        ctx.fillStyle = p.style === "pier" ? "#B8844A" : isDark ? "rgba(218, 184, 108, 0.42)" : "rgba(130, 120, 100, 0.48)";
         ctx.fillRect(
           cx + (p.x - p.rx) * scale,
           cy + (p.z - p.rz) * scale,
-          p.rx * 2 * scale,
-          p.rz * 2 * scale
-        );
-        ctx.strokeRect(
-          cx + (p.x - p.rx) * scale,
-          cy + (p.z - p.rz) * scale,
-          p.rx * 2 * scale,
-          p.rz * 2 * scale
+          Math.max(2.5, p.rx * 2 * scale),
+          Math.max(2.5, p.rz * 2 * scale)
         );
       }
-      ctx.fillStyle = isDark ? "rgba(26, 28, 38, 0.85)" : "rgba(72, 66, 56, 0.62)";
-      for (const o of md.obstacles) {
+      // Caves
+      for (const cave of md.caves) {
+        ctx.fillStyle = cave.explored ? "#889A98" : cave.color;
         ctx.beginPath();
-        ctx.arc(cx + o.x * scale, cy + o.z * scale, Math.max(1.8, o.radius * scale), 0, Math.PI * 2);
+        ctx.arc(cx + cave.x * scale, cy + cave.z * scale, 3.6, 0, Math.PI * 2);
         ctx.fill();
+      }
+      // Cliffs
+      ctx.fillStyle = isDark ? "rgba(18, 22, 32, 0.85)" : "rgba(82, 80, 72, 0.72)";
+      for (const lm of md.landmarks) {
+        if (lm.kind === "cliff") {
+          ctx.beginPath();
+          ctx.arc(cx + lm.x * scale, cy + lm.z * scale, Math.max(2.0, lm.radius * scale * 0.85), 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
-    ctx.strokeStyle = isDark ? "rgba(220, 188, 114, 0.18)" : "rgba(86, 80, 68, 0.16)";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(cx - mapR * 0.9, cy);
-    ctx.lineTo(cx + mapR * 0.9, cy);
-    ctx.moveTo(cx, cy - mapR * 0.9);
-    ctx.lineTo(cx, cy + mapR * 0.9);
-    ctx.stroke();
-
-    ctx.font = "600 13px Songti SC, Noto Serif SC, serif";
+    ctx.font = "600 12px Songti SC, Noto Serif SC, serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = isDark ? "rgba(235, 212, 152, 0.78)" : "rgba(62, 54, 44, 0.68)";
+    ctx.fillStyle = "rgba(255, 248, 226, 0.9)";
     ctx.fillText("北", cx, cy - 84);
 
     if (md?.isTown) {
@@ -651,10 +685,10 @@ export class HudOverlay {
         const py = cy + md.portal.z * scale;
         ctx.fillStyle = "#3DC8B8";
         ctx.beginPath();
-        ctx.arc(px, py, 6.2 + Math.sin(c.elapsed * 3.5) * 1.1, 0, Math.PI * 2);
+        ctx.arc(px, py, 4.6 + Math.sin(c.elapsed * 3.5) * 0.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = "#F5D98E";
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
       for (const npc of md.npcs) {
@@ -662,15 +696,13 @@ export class HudOverlay {
         const ny = cy + npc.z * scale;
         ctx.fillStyle = npc.color;
         ctx.beginPath();
-        ctx.arc(nx, ny, 4.6, 0, Math.PI * 2);
+        ctx.arc(nx, ny, 3.0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "#FFF8E6";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
         if (npc.badge) {
-          ctx.fillStyle = npc.badge === "?" ? "#D9A82C" : "#D94B2B";
-          ctx.font = "700 10px sans-serif";
-          ctx.fillText(npc.badge, nx, ny - 8.5);
+          ctx.fillStyle = npc.badge === "?" ? "#F0C84A" : "#E0482A";
+          ctx.beginPath();
+          ctx.arc(nx + 4, ny - 4, 3.2, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     }
@@ -681,24 +713,19 @@ export class HudOverlay {
       const my = cy + z.z * scale;
       if (z.kind === "encounter_shrine") {
         hasShrine = true;
-        const pulse = 5.5 + Math.sin(c.elapsed * 5.0) * 1.4;
         ctx.fillStyle = "#E8BE48";
         ctx.beginPath();
-        ctx.arc(mx, my, pulse, 0, Math.PI * 2);
+        ctx.arc(mx, my, 4.6 + Math.sin(c.elapsed * 5.0) * 1.0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "#8C301E";
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
       } else {
-        ctx.strokeStyle = z.color || (isDark ? "#9DE6D8" : "#2B7A78");
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = z.color || "#2B7A78";
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
+        ctx.arc(mx, my, 3.0, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
 
-    // Chests on mini-compass (unopened golden/jade diamonds)
     if (md && !md.isTown) {
       for (const ch of md.chests) {
         if (ch.opened) continue;
@@ -708,37 +735,28 @@ export class HudOverlay {
         ctx.translate(x, y);
         ctx.rotate(Math.PI / 4);
         ctx.fillStyle = ch.color;
-        ctx.fillRect(-3.5, -3.5, 7, 7);
-        ctx.strokeStyle = "#FFF8E4";
-        ctx.lineWidth = 1.1;
-        ctx.strokeRect(-3.5, -3.5, 7, 7);
+        ctx.fillRect(-2.8, -2.8, 5.6, 5.6);
         ctx.restore();
       }
       if (md.bossAltar && !c.boss) {
-        const ax = cx + md.bossAltar.x * scale;
-        const ay = cy + md.bossAltar.z * scale;
         ctx.fillStyle = "#E0B244";
         ctx.beginPath();
-        ctx.arc(ax, ay, 4.4, 0, Math.PI * 2);
+        ctx.arc(cx + md.bossAltar.x * scale, cy + md.bossAltar.z * scale, 4.0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "#6E2818";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
       }
     }
 
     if (c.boss) {
-      const bx = cx + c.boss.x * scale;
-      const by = cy + c.boss.z * scale;
       ctx.fillStyle = "#C83B2B";
       ctx.beginPath();
-      ctx.arc(bx, by, 6.2, 0, Math.PI * 2);
+      ctx.arc(cx + c.boss.x * scale, cy + c.boss.z * scale, 5.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#F5D98E";
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
     }
 
+    // Player arrow
     const px = cx + c.playerX * scale;
     const py = cy + c.playerZ * scale;
     const ang = Math.atan2(c.facingZ, c.facingX);
@@ -746,25 +764,24 @@ export class HudOverlay {
     ctx.translate(px, py);
     ctx.rotate(ang);
     ctx.beginPath();
-    ctx.moveTo(8.5, 0);
-    ctx.lineTo(-5.5, -5.0);
-    ctx.lineTo(-3.0, 0);
-    ctx.lineTo(-5.5, 5.0);
+    ctx.moveTo(7.5, 0);
+    ctx.lineTo(-4.8, -4.4);
+    ctx.lineTo(-2.4, 0);
+    ctx.lineTo(-4.8, 4.4);
     ctx.closePath();
     ctx.fillStyle = isDark ? "#7FEAE2" : "#1D5E5B";
     ctx.fill();
     ctx.strokeStyle = "#F6F0E0";
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
 
     ctx.restore();
 
     if (md?.isTown) {
-      this.compassTag.textContent = `${regionName || "云深仙镇"} · 堪舆图`;
+      this.compassTag.textContent = `${regionName || "云深仙镇"} · 山海图`;
     } else {
-      const pDist = Math.hypot(c.playerX, c.playerZ);
-      const zoneLabel = regionName || (pDist < 36 ? "内坛" : pDist < 86 ? "中环" : "外域");
+      const zoneLabel = regionName || c.stageName;
       const extra = c.boss ? ` · 妖王` : hasShrine ? ` · 奇遇` : "";
       this.compassTag.textContent = `${c.stageName} · ${zoneLabel}${extra}`;
     }
@@ -776,128 +793,256 @@ export class HudOverlay {
     const H = this.fullMapCanvas.height;
     const cx = W * 0.5;
     const cy = H * 0.5;
-    const mapR = 236;
+    const mapR = 268;
     const scale = mapR / c.arenaRadius;
     const isDark = c.isDarkScene;
+    const hasBay = md.hasCoastalBay;
 
     this.fullMapTitle.textContent = md.isTown
-      ? "云深仙镇 · 全镇堪舆图（点击 NPC 或传送阵直接交互）"
-      : `${c.stageName} · 山河堪舆全图`;
+      ? "云深仙镇 · 山海全镇堪舆图（点击 NPC、秘洞、栈道或城区神行直达）"
+      : `${c.stageName} · 山河沧溟全图（点击任意大区或秘洞神行缩地）`;
 
-    this.fullMapLegend.innerHTML = md.isTown
-      ? `<span><i style="background:#3DC8B8"></i>山门传送阵</span><span><i style="background:#2B7A78"></i>玄机长老 (主线)</span><span><i style="background:#C86428"></i>欧冶大师 (炼器)</span><span><i style="background:#3B7BA8"></i>清微守阁人 (神通)</span><span><i style="background:#2C9688"></i>青莲丹仙 (法宝)</span>`
-      : `<span><i style="background:#D8A838"></i>高台祭坛</span><span><i style="background:#3DC8B8"></i>仙玉/鎏金宝箱</span><span><i style="background:#E0B244"></i>古钟/奇遇碑</span><span><i style="background:#C83B2B"></i>镇守妖王</span><span><i style="background:#6C6355"></i>石柱/掩体</span>`;
+    this.fullMapLegend.innerHTML =
+      `<span><i style="background:${md.oceanColor}"></i>沧溟海湾</span>` +
+      `<span><i style="background:#B8844A"></i>临海栈道</span>` +
+      `<span><i style="background:#565A58"></i>绝壁山崖</span>` +
+      `<span><i style="background:#A6E0DC"></i>瀑布飞泉</span>` +
+      `<span><i style="background:#C86428"></i>殿宇宝塔</span>` +
+      `<span><i style="background:#43D2C4"></i>山崖秘洞</span>` +
+      `<span><i style="background:#E0B44A"></i>古宝箱/古钟</span>` +
+      (md.isTown ? `<span><i style="background:#3DC8B8"></i>山门传送阵</span>` : `<span><i style="background:#C83B2B"></i>镇守妖王</span>`);
 
     ctx.clearRect(0, 0, W, H);
     ctx.save();
-    ctx.fillStyle = isDark ? "#131720" : "#EAE2CE";
+
+    // 1. Surrounding ocean sea canvas with subtle ink wave striations
+    ctx.fillStyle = md.oceanColor || "#2A6676";
     ctx.fillRect(0, 0, W, H);
-
-    // Ink scroll border rings
-    ctx.strokeStyle = isDark ? "rgba(218, 180, 96, 0.32)" : "rgba(68, 60, 48, 0.25)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(10, 10, W - 20, H - 20);
-
-    // Full map rim (no fog of war!)
-    this.traceRimPath(ctx, cx, cy, c.rimStyle, mapR);
-    ctx.fillStyle = md.isTown
-      ? "rgba(208, 218, 198, 0.72)"
-      : c.world === "divine"
-        ? "rgba(46, 62, 98, 0.80)"
-        : c.world === "demon"
-          ? "rgba(78, 36, 40, 0.78)"
-          : c.world === "immortal"
-            ? "rgba(148, 204, 200, 0.56)"
-            : isDark
-              ? "rgba(50, 58, 70, 0.78)"
-              : "rgba(222, 214, 194, 0.82)";
-    ctx.fill();
-    ctx.strokeStyle = isDark ? "rgba(232, 198, 118, 0.78)" : "rgba(46, 86, 82, 0.72)";
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-
-    // Subtle compass crosshairs
-    ctx.strokeStyle = isDark ? "rgba(230, 198, 122, 0.14)" : "rgba(66, 58, 46, 0.14)";
+    ctx.strokeStyle = "rgba(220, 238, 240, 0.14)";
     ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(cx - mapR, cy);
-    ctx.lineTo(cx + mapR, cy);
-    ctx.moveTo(cx, cy - mapR);
-    ctx.lineTo(cx, cy + mapR);
+    for (let wy = 24; wy < H; wy += 28) {
+      ctx.beginPath();
+      for (let wx = 0; wx <= W; wx += 24) {
+        const y = wy + Math.sin(wx * 0.03 + wy * 0.1) * 4;
+        if (wx === 0) ctx.moveTo(wx, y);
+        else ctx.lineTo(wx, y);
+      }
+      ctx.stroke();
+    }
+
+    // Outer scroll border
+    ctx.strokeStyle = "rgba(240, 214, 148, 0.48)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(8, 8, W - 16, H - 16);
+
+    // 2. Continent silhouette with carved SE coastal bay + glowing white surf shoreline
+    this.traceRimPath(ctx, cx, cy, c.rimStyle, mapR, hasBay);
+    ctx.fillStyle = md.isTown
+      ? "#DCE1CE"
+      : c.world === "divine"
+        ? "#2D3E63"
+        : c.world === "demon"
+          ? "#4B262B"
+          : c.world === "immortal"
+            ? "#9ACBC7"
+            : isDark
+              ? "#343D4B"
+              : "#E2DAC4";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(232, 244, 242, 0.90)";
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(44, 72, 74, 0.65)";
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Cardinal direction tags
+    // Subtle sea name inside NE bay cavity
+    ctx.save();
+    ctx.font = `italic 600 13px "Noto Serif SC", "Songti SC", serif`;
+    ctx.fillStyle = "rgba(232, 244, 244, 0.78)";
+    ctx.textAlign = "center";
+    ctx.fillText("沧溟海湾", cx + (md.isTown ? 118 : 225) * scale, cy - (md.isTown ? 118 : 225) * scale);
+    ctx.restore();
+
+    // Cardinal markers
     ctx.font = `700 15px "Noto Serif SC", "Songti SC", serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = isDark ? "#ECD08A" : "#3E3528";
-    ctx.fillText("北", cx, 32);
-    ctx.fillText("南", cx, H - 30);
-    ctx.fillText("西", 30, cy);
-    ctx.fillText("东", W - 30, cy);
+    ctx.fillStyle = "#F5E4B8";
+    ctx.fillText("北", cx, 26);
+    ctx.fillText("南", cx, H - 24);
+    ctx.fillText("西", 26, cy);
+    ctx.fillText("东", W - 26, cy);
 
-    // Platforms with labels
+    // 3. Elevated stone platforms, arched bridges & warm timber coastal piers stretching over the bay!
     for (const p of md.platforms) {
       const px = cx + (p.x - p.rx) * scale;
       const py = cy + (p.z - p.rz) * scale;
-      const pw = p.rx * 2 * scale;
-      const ph = p.rz * 2 * scale;
-      ctx.fillStyle = isDark ? "rgba(218, 184, 108, 0.25)" : "rgba(136, 126, 102, 0.32)";
-      ctx.strokeStyle = isDark ? "rgba(240, 204, 120, 0.72)" : "rgba(74, 62, 46, 0.65)";
-      ctx.lineWidth = 1.8;
+      const pw = Math.max(8, p.rx * 2 * scale);
+      const ph = Math.max(8, p.rz * 2 * scale);
+      if (p.style === "pier") {
+        ctx.fillStyle = "#B8844A";
+        ctx.strokeStyle = "#F5DFAD";
+        ctx.lineWidth = 1.5;
+      } else if (p.style === "bridge") {
+        ctx.fillStyle = isDark ? "rgba(196, 162, 92, 0.65)" : "rgba(168, 128, 72, 0.72)";
+        ctx.strokeStyle = "#FFF0C2";
+        ctx.lineWidth = 1.4;
+      } else if (p.style === "cliff_terrace") {
+        ctx.fillStyle = isDark ? "rgba(116, 128, 152, 0.55)" : "rgba(128, 126, 112, 0.52)";
+        ctx.strokeStyle = isDark ? "rgba(232, 198, 118, 0.72)" : "rgba(62, 60, 50, 0.68)";
+        ctx.lineWidth = 1.5;
+      } else {
+        ctx.fillStyle = isDark ? "rgba(218, 184, 108, 0.30)" : "rgba(148, 136, 112, 0.44)";
+        ctx.strokeStyle = isDark ? "rgba(240, 204, 120, 0.72)" : "rgba(74, 62, 46, 0.68)";
+        ctx.lineWidth = 1.4;
+      }
       ctx.fillRect(px, py, pw, ph);
       ctx.strokeRect(px, py, pw, ph);
-      ctx.fillStyle = isDark ? "#F5E6BE" : "#2E271E";
-      ctx.font = `600 12px "Noto Serif SC", "Songti SC", serif`;
-      ctx.fillText(p.name, cx + p.x * scale, py - 11);
     }
 
-    // Solid obstacles
-    ctx.fillStyle = isDark ? "rgba(20, 22, 32, 0.88)" : "rgba(78, 70, 58, 0.72)";
-    for (const o of md.obstacles) {
+    // 4. Waterfalls (bright cyan streaks)
+    for (const wf of md.waterfalls) {
+      const wx = cx + wf.x * scale;
+      const wy = cy + wf.z * scale;
+      ctx.fillStyle = "#8EE6E0";
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(cx + o.x * scale, cy + o.z * scale, Math.max(3.6, o.radius * scale), 0, Math.PI * 2);
+      ctx.arc(wx, wy, 5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
 
-    // Regions (faint calligraphy watermarks)
-    for (const r of md.regions) {
-      if (md.platforms.some((p) => Math.hypot(p.x - r.x, p.z - r.z) < 8)) continue;
-      ctx.fillStyle = isDark ? "rgba(240, 224, 184, 0.45)" : "rgba(62, 54, 42, 0.42)";
-      ctx.font = `600 12px "Noto Serif SC", "Songti SC", serif`;
-      ctx.fillText(r.name, cx + r.x * scale, cy + r.z * scale + 26);
+    // 5. Landmarks: Cliffs, Palaces, Pagodas, Pavilions, Lighthouse, Corridors, Fortress Walls, Watchtowers, Ruins
+    for (const lm of md.landmarks) {
+      const lx = cx + lm.x * scale;
+      const ly = cy + lm.z * scale;
+      if (lm.kind === "cliff") {
+        const s = Math.max(5.5, lm.radius * scale * 0.95);
+        ctx.fillStyle = isDark ? "rgba(22, 26, 38, 0.85)" : "rgba(78, 78, 70, 0.78)";
+        ctx.beginPath();
+        ctx.moveTo(lx, ly - s * 0.95);
+        ctx.lineTo(lx - s * 0.9, ly + s * 0.55);
+        ctx.lineTo(lx + s * 0.9, ly + s * 0.55);
+        ctx.closePath();
+        ctx.fill();
+      } else if (lm.kind === "fortress_wall") {
+        const w = Math.max(5, (lm.width ?? 24) * scale);
+        const h = Math.max(5, (lm.depth ?? 5) * scale);
+        ctx.fillStyle = isDark ? "#232533" : "#4E4842";
+        ctx.strokeStyle = "#F0C86E";
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(lx - w * 0.5, ly - h * 0.5, w, h);
+        ctx.strokeRect(lx - w * 0.5, ly - h * 0.5, w, h);
+      } else if (lm.kind === "watchtower") {
+        ctx.fillStyle = "#A84A2C";
+        ctx.strokeStyle = "#FFE49C";
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(lx - 5.5, ly - 5.5, 11, 11);
+        ctx.strokeRect(lx - 5.5, ly - 5.5, 11, 11);
+      } else if (lm.kind === "corridor") {
+        const w = Math.max(4, (lm.width ?? 6) * scale);
+        const h = Math.max(4, (lm.depth ?? 18) * scale);
+        ctx.fillStyle = "#9C693D";
+        ctx.strokeStyle = "#F0D28A";
+        ctx.lineWidth = 1;
+        ctx.fillRect(lx - w * 0.5, ly - h * 0.5, w, h);
+        ctx.strokeRect(lx - w * 0.5, ly - h * 0.5, w, h);
+      } else if (lm.kind === "ruin") {
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = isDark ? "#4C445C" : "#5F5950";
+        ctx.strokeStyle = isDark ? "#BBA6E8" : "#CFC5B2";
+        ctx.lineWidth = 1;
+        ctx.fillRect(-4.2, -4.2, 8.4, 8.4);
+        ctx.strokeRect(-4.2, -4.2, 8.4, 8.4);
+        ctx.restore();
+      } else if (lm.kind === "palace") {
+        ctx.fillStyle = "#C85A34";
+        ctx.strokeStyle = "#F5D98E";
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(lx - 7, ly - 5, 14, 10);
+        ctx.strokeRect(lx - 7, ly - 5, 14, 10);
+      } else if (lm.kind === "pagoda") {
+        ctx.fillStyle = "#D49B34";
+        ctx.strokeStyle = "#FFF4D4";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly - 7);
+        ctx.lineTo(lx - 5.5, ly + 5);
+        ctx.lineTo(lx + 5.5, ly + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (lm.kind === "lighthouse") {
+        ctx.fillStyle = "#FFE066";
+        ctx.strokeStyle = "#8C4A1E";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#3B2210";
+        ctx.font = `700 9px "Noto Serif SC", serif`;
+        ctx.fillText("灯", lx, ly + 0.5);
+      } else {
+        ctx.fillStyle = "#5A8E88";
+        ctx.fillRect(lx - 3.5, ly - 3.5, 7, 7);
+      }
     }
 
-    // Breakables (subtle tiny specks in combat)
+    // 6. Breakables (tiny gold specks in combat)
     if (!md.isTown) {
+      ctx.fillStyle = "rgba(220, 180, 92, 0.72)";
       for (const b of md.breakables) {
         if (b.broken) continue;
-        ctx.fillStyle = "rgba(214, 174, 88, 0.68)";
         ctx.beginPath();
-        ctx.arc(cx + b.x * scale, cy + b.z * scale, 2.8, 0, Math.PI * 2);
+        ctx.arc(cx + b.x * scale, cy + b.z * scale, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // Special zones
+    // 7. Special zones & shrines
     for (const z of c.zones) {
       const zx = cx + z.x * scale;
       const zy = cy + z.z * scale;
       ctx.strokeStyle = z.color || "#2B7A78";
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(zx, zy, z.kind === "encounter_shrine" ? 9 : 7, 0, Math.PI * 2);
+      ctx.arc(zx, zy, z.kind === "encounter_shrine" ? 7.5 : 5.5, 0, Math.PI * 2);
       ctx.stroke();
       if (z.kind === "encounter_shrine") {
         ctx.fillStyle = "#E8BE48";
         ctx.fill();
-        ctx.fillStyle = "#2E1C0E";
-        ctx.font = `700 11px "Noto Serif SC", serif`;
-        ctx.fillText("奇", zx, zy + 0.5);
       }
     }
 
-    // Chests
+    // 8. Secret Caves (prominent glowing arch emblem + translucent pill-backed name!)
+    for (const cave of md.caves) {
+      const cvx = cx + cave.x * scale;
+      const cvy = cy + cave.z * scale;
+      ctx.fillStyle = cave.explored ? "#5A6B6A" : cave.color;
+      ctx.strokeStyle = "#FFF8E4";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(cvx, cvy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#182022";
+      ctx.font = `700 10px "Noto Serif SC", serif`;
+      ctx.fillText(cave.explored ? "✓" : "洞", cvx, cvy + 0.5);
+      ctx.font = `700 10.5px "Noto Serif SC", serif`;
+      const ctw = ctx.measureText(cave.name).width + 8;
+      const cly = cvy - 18;
+      ctx.fillStyle = isDark ? "rgba(14, 18, 28, 0.78)" : "rgba(246, 240, 224, 0.86)";
+      ctx.fillRect(cvx - ctw * 0.5, cly - 7.5, ctw, 15);
+      ctx.fillStyle = isDark ? "#FFF2C8" : "#1C2420";
+      ctx.fillText(cave.name, cvx, cly + 0.5);
+    }
+
+    // 9. Chests & Boss Altar Bell
     if (!md.isTown) {
       for (const ch of md.chests) {
         const x = cx + ch.x * scale;
@@ -906,20 +1051,11 @@ export class HudOverlay {
         ctx.translate(x, y);
         ctx.rotate(Math.PI / 4);
         ctx.fillStyle = ch.opened ? "#6A655E" : ch.color;
-        ctx.fillRect(-7, -7, 14, 14);
+        ctx.fillRect(-5.2, -5.2, 10.4, 10.4);
         ctx.strokeStyle = ch.opened ? "#A8A29A" : "#FFF8E4";
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(-7, -7, 14, 14);
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(-5.2, -5.2, 10.4, 10.4);
         ctx.restore();
-        if (!ch.opened) {
-          ctx.fillStyle = isDark ? "#FFE8A8" : "#2E2414";
-          ctx.font = `600 11px "Noto Serif SC", serif`;
-          const hostPlat = md.platforms.find(
-            (p) => Math.abs(ch.x - p.x) < p.rx && Math.abs(ch.z - p.z) < p.rz
-          );
-          const labelY = hostPlat ? cy + (hostPlat.z + hostPlat.rz) * scale + 13 : y + 16;
-          ctx.fillText(ch.tier === "jade" ? "仙玉箱" : ch.tier === "gilt" ? "鎏金箱" : "青铜匣", x, labelY);
-        }
       }
       if (md.bossAltar) {
         const ax = cx + md.bossAltar.x * scale;
@@ -937,68 +1073,82 @@ export class HudOverlay {
       }
     }
 
-    // Town portal & NPCs
+    // 10. Named Region Calligraphy Labels (spaced cleanly above/below landmarks with pill shadow)
+    ctx.font = `700 11.5px "Noto Serif SC", "Songti SC", serif`;
+    for (const r of md.regions) {
+      const rx = cx + r.x * scale;
+      const yOff =
+        r.id === "reg_forward"
+          ? -20
+          : r.id === "reg_entry" || r.id === "tw_plaza"
+            ? 24
+            : r.id === "reg_nw_cave" || r.id === "tw_cave"
+              ? 28
+              : 22;
+      const ry = cy + r.z * scale + yOff;
+      const label = r.name.replace("云深仙镇 · ", "");
+      const tw = ctx.measureText(label).width + 8;
+      ctx.fillStyle = isDark ? "rgba(14, 18, 28, 0.72)" : "rgba(246, 240, 224, 0.80)";
+      ctx.fillRect(rx - tw * 0.5, ry - 8, tw, 16);
+      ctx.fillStyle = isDark ? "#FFE8A8" : "#221D16";
+      ctx.fillText(label, rx, ry + 0.5);
+    }
+
+    // 11. Town portal & NPCs
     if (md.isTown) {
       if (md.portal) {
         const px = cx + md.portal.x * scale;
         const py = cy + md.portal.z * scale;
-        ctx.fillStyle = "rgba(61, 200, 184, 0.78)";
+        ctx.fillStyle = "rgba(61, 200, 184, 0.88)";
         ctx.beginPath();
-        ctx.arc(px, py, 16, 0, Math.PI * 2);
+        ctx.arc(px, py, 10, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = "#F5D98E";
-        ctx.lineWidth = 2.6;
+        ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.fillStyle = "#162428";
-        ctx.font = `700 12px "Noto Serif SC", serif`;
-        ctx.fillText("传送阵", px, py + 0.5);
       }
       for (const npc of md.npcs) {
         const nx = cx + npc.x * scale;
         const ny = cy + npc.z * scale;
         ctx.fillStyle = npc.color;
         ctx.beginPath();
-        ctx.arc(nx, ny, 10, 0, Math.PI * 2);
+        ctx.arc(nx, ny, 7.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = "#FFF8E6";
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.fillStyle = "#FFFDF6";
-        ctx.font = `700 11px "Noto Serif SC", serif`;
+        ctx.font = `700 9px "Noto Serif SC", serif`;
         ctx.fillText(npc.name.slice(0, 1), nx, ny + 0.5);
-
-        ctx.fillStyle = "#1E2226";
-        ctx.font = `700 12px "Noto Serif SC", serif`;
-        ctx.fillText(`${npc.name}`, nx, ny + 20);
         if (npc.badge) {
           ctx.fillStyle = npc.badge === "?" ? "#D9A82C" : "#D94B2B";
           ctx.beginPath();
-          ctx.arc(nx + 10, ny - 10, 8, 0, Math.PI * 2);
+          ctx.arc(nx + 7, ny - 7, 6.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = npc.badge === "?" ? "#1E1912" : "#FFF8E6";
-          ctx.font = `700 11px sans-serif`;
-          ctx.fillText(npc.badge, nx + 10, ny - 9.5);
+          ctx.font = `700 9px sans-serif`;
+          ctx.fillText(npc.badge, nx + 7, ny - 6.5);
         }
       }
     }
 
-    // Active boss
+    // 12. Active boss
     if (c.boss) {
       const bx = cx + c.boss.x * scale;
       const by = cy + c.boss.z * scale;
       ctx.fillStyle = "#C83B2B";
       ctx.beginPath();
-      ctx.arc(bx, by, 10.5, 0, Math.PI * 2);
+      ctx.arc(bx, by, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#F5D98E";
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = "#FFF0C8";
       ctx.font = `700 12px "Noto Serif SC", serif`;
-      ctx.fillText(c.boss.name, bx, by - 18);
+      ctx.fillText(c.boss.name, bx, by - 16);
     }
 
-    // Player arrow
+    // 13. Player arrow
     const px = cx + c.playerX * scale;
     const py = cy + c.playerZ * scale;
     const ang = Math.atan2(c.facingZ, c.facingX);
@@ -1006,15 +1156,15 @@ export class HudOverlay {
     ctx.translate(px, py);
     ctx.rotate(ang);
     ctx.beginPath();
-    ctx.moveTo(12, 0);
-    ctx.lineTo(-8, -7);
-    ctx.lineTo(-4, 0);
-    ctx.lineTo(-8, 7);
+    ctx.moveTo(11, 0);
+    ctx.lineTo(-7, -6.5);
+    ctx.lineTo(-3.5, 0);
+    ctx.lineTo(-7, 6.5);
     ctx.closePath();
-    ctx.fillStyle = isDark ? "#7FEAE2" : "#1D5E5B";
+    ctx.fillStyle = "#3BF0E0";
     ctx.fill();
-    ctx.strokeStyle = "#FFF8E6";
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = "#182426";
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.restore();
 
