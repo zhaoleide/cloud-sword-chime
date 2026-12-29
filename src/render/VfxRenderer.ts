@@ -10,6 +10,7 @@ import { MAX_HIT_STREAKS, MAX_MONSTERS, MAX_PARTICLES } from "../combat/HordeMan
 import type { HordeManager } from "../combat/HordeManager";
 import type { PlayerController } from "../combat/PlayerController";
 import type { RealmDirector } from "../combat/RealmDirector";
+import { uploadInstancePrefix } from "./gpuUpload";
 import { EQUIP_RARITY_META, rarityRank } from "../data/rpgData";
 import type { GroundLootSlot, HazardCircle, StageZone } from "../types";
 import {
@@ -53,6 +54,7 @@ const MAX_BLOOM_INST = MAX_BLOOM_LOTUS + 8;
 const MAX_MONSTER_TAGS = 160;
 const MAX_ARRAY_LINKS = 48;
 const MAX_BOLTS = 28;
+const BOLT_VERTS = 11 * 6;
 const MAX_ORBIT_SWORDS = 8;
 const RIBBON_SEGS = 17;
 
@@ -198,7 +200,8 @@ export class VfxRenderer {
   private readonly slashPool: THREE.Mesh[] = [];
   private readonly hazardPool: THREE.Mesh[] = [];
   private readonly bannerInst: THREE.InstancedMesh;
-  private readonly boltPool: THREE.Mesh[] = [];
+  private readonly boltMesh: THREE.Mesh;
+  private readonly boltMat: THREE.ShaderMaterial;
   private readonly boltPoints: Array<{ x: number; y: number; z: number }> = Array.from(
     { length: 12 },
     () => ({ x: 0, y: 0, z: 0 })
@@ -534,26 +537,37 @@ export class VfxRenderer {
     scene.add(this.bannerInst);
 
     // 6. Lightning bolt glowing tapered ribbons (28 slots for forks & thunder pond crackles!)
-    for (let i = 0; i < MAX_BOLTS; i++) {
+    // v7.3: all slots live in one geometry → a single draw call (drawRange).
+    {
+      const totalVerts = MAX_BOLTS * BOLT_VERTS;
       const geo = new THREE.BufferGeometry();
-      const uvs = new Float32Array(11 * 6 * 2);
+      const uvs = new Float32Array(totalVerts * 2);
       let ui = 0;
-      for (let s = 0; s < 11; s++) {
-        const y0 = s / 11;
-        const y1 = (s + 1) / 11;
-        uvs[ui++] = 0; uvs[ui++] = y0;
-        uvs[ui++] = 1; uvs[ui++] = y0;
-        uvs[ui++] = 1; uvs[ui++] = y1;
-        uvs[ui++] = 0; uvs[ui++] = y0;
-        uvs[ui++] = 1; uvs[ui++] = y1;
-        uvs[ui++] = 0; uvs[ui++] = y1;
+      for (let b = 0; b < MAX_BOLTS; b++) {
+        for (let s = 0; s < 11; s++) {
+          const y0 = s / 11;
+          const y1 = (s + 1) / 11;
+          uvs[ui++] = 0; uvs[ui++] = y0;
+          uvs[ui++] = 1; uvs[ui++] = y0;
+          uvs[ui++] = 1; uvs[ui++] = y1;
+          uvs[ui++] = 0; uvs[ui++] = y0;
+          uvs[ui++] = 1; uvs[ui++] = y1;
+          uvs[ui++] = 0; uvs[ui++] = y1;
+        }
       }
-      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(11 * 6 * 3), 3));
+      const posAttr = new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3);
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      const colAttr = new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3);
+      colAttr.setUsage(THREE.DynamicDrawUsage);
+      const opAttr = new THREE.BufferAttribute(new Float32Array(totalVerts), 1);
+      opAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute("position", posAttr);
       geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-      const mat = new THREE.ShaderMaterial({
+      geo.setAttribute("aColor", colAttr);
+      geo.setAttribute("aOpacity", opAttr);
+      geo.setDrawRange(0, 0);
+      this.boltMat = new THREE.ShaderMaterial({
         uniforms: {
-          uColor: { value: new THREE.Color("#8CE0DA") },
-          uOpacity: { value: 0.9 },
           uTime: { value: 0 },
         },
         vertexShader: BOLT_RIBBON_VERT,
@@ -563,12 +577,11 @@ export class VfxRenderer {
         depthWrite: false,
         blending: THREE.NormalBlending,
       });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.visible = false;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 28;
-      scene.add(mesh);
-      this.boltPool.push(mesh);
+      this.boltMesh = new THREE.Mesh(geo, this.boltMat);
+      this.boltMesh.visible = false;
+      this.boltMesh.frustumCulled = false;
+      this.boltMesh.renderOrder = 28;
+      scene.add(this.boltMesh);
     }
 
     // 7. Bagua seal tall golden rune pillars + Encounter Shrine Beacon
@@ -848,8 +861,7 @@ export class VfxRenderer {
     seed: number,
     jitterScale = 0.95
   ): void {
-    const mesh = this.boltPool[slotIdx];
-    mesh.visible = true;
+    const geo = this.boltMesh.geometry;
     for (let k = 0; k < 12; k++) {
       const t = k / 11;
       const jAmt =
@@ -860,12 +872,13 @@ export class VfxRenderer {
       this.boltPoints[k].y = y1 + (y2 - y1) * t;
       this.boltPoints[k].z = z1 + (z2 - z1) * t + jAmt * 0.45;
     }
-    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
     const rx = camRight.x;
     const ry = camRight.y;
     const rz = camRight.z;
     const baseHalfW = Math.max(0.32, width * 0.94) * (0.52 + 0.48 * lifeRatio);
-    let vIdx = 0;
+    const vStart = slotIdx * BOLT_VERTS;
+    let vIdx = vStart;
     for (let s = 0; s < 11; s++) {
       const p0 = this.boltPoints[s];
       const p1 = this.boltPoints[s + 1];
@@ -882,11 +895,20 @@ export class VfxRenderer {
       pos.setXYZ(vIdx++, b1x, b1y, b1z);
       pos.setXYZ(vIdx++, a1x, a1y, a1z);
     }
-    pos.needsUpdate = true;
-    const mat = mesh.material as THREE.ShaderMaterial;
-    mat.uniforms.uColor.value.copy(this.tmpColor.set(colorHex).lerp(this.boltTargetCol, 0.24));
-    mat.uniforms.uOpacity.value = Math.min(0.98, lifeRatio * 1.18);
-    mat.uniforms.uTime.value = elapsed;
+    this.tmpColor.set(colorHex).lerp(this.boltTargetCol, 0.24);
+    const cr = this.tmpColor.r;
+    const cg = this.tmpColor.g;
+    const cb = this.tmpColor.b;
+    const op = Math.min(0.98, lifeRatio * 1.18);
+    const colArr = (geo.attributes.aColor as THREE.BufferAttribute).array as Float32Array;
+    const opArr = (geo.attributes.aOpacity as THREE.BufferAttribute).array as Float32Array;
+    for (let v = vStart; v < vStart + BOLT_VERTS; v++) {
+      colArr[v * 3] = cr;
+      colArr[v * 3 + 1] = cg;
+      colArr[v * 3 + 2] = cb;
+      opArr[v] = op;
+    }
+    this.boltMat.uniforms.uTime.value = elapsed;
   }
 
   update(
@@ -1068,9 +1090,7 @@ export class VfxRenderer {
     this.orbitSwordInst.count = orbitSwordCount;
     this.orbitSwordInst.visible = orbitSwordCount > 0;
     if (orbitSwordCount > 0) {
-      this.orbitSwordInst.instanceMatrix.needsUpdate = true;
-      this.orbitSwordMetaAttr.needsUpdate = true;
-      this.orbitSwordTintAttr.needsUpdate = true;
+      uploadInstancePrefix(orbitSwordCount, this.orbitSwordInst.instanceMatrix, this.orbitSwordMetaAttr, this.orbitSwordTintAttr);
     }
 
     // 4. Crescent slash arcs
@@ -1213,14 +1233,12 @@ export class VfxRenderer {
     for (let i = lIdx; i < this.lungePool.length; i++) this.lungePool[i].visible = false;
     this.bannerInst.count = bIdx;
     this.bannerInst.visible = bIdx > 0;
-    if (bIdx > 0) this.bannerInst.instanceMatrix.needsUpdate = true;
+    uploadInstancePrefix(bIdx, this.bannerInst.instanceMatrix);
 
     this.monsterTagMesh.count = tagCount;
     this.monsterTagMesh.visible = tagCount > 0;
     if (tagCount > 0) {
-      this.monsterTagMesh.instanceMatrix.needsUpdate = true;
-      this.tagMetaAttr.needsUpdate = true;
-      this.tagTintAttr.needsUpdate = true;
+      uploadInstancePrefix(tagCount, this.monsterTagMesh.instanceMatrix, this.tagMetaAttr, this.tagTintAttr);
     }
 
     // 6. Lightning bolt ribbons (+ side forks on heavy/divine bolts + flickering thunder_pond mini-arcs!)
@@ -1308,7 +1326,20 @@ export class VfxRenderer {
         );
       }
     }
-    for (let i = boltSlot; i < MAX_BOLTS; i++) this.boltPool[i].visible = false;
+    {
+      const vCount = boltSlot * BOLT_VERTS;
+      this.boltMesh.visible = vCount > 0;
+      this.boltMesh.geometry.setDrawRange(0, vCount);
+      if (vCount > 0) {
+        const g = this.boltMesh.geometry.attributes;
+        uploadInstancePrefix(
+          vCount,
+          g.position as THREE.BufferAttribute,
+          g.aColor as THREE.BufferAttribute,
+          g.aOpacity as THREE.BufferAttribute
+        );
+      }
+    }
 
     // 7. Bagua pillars + energy link ropes
     for (let i = 0; i < this.pillarPool.length; i++) {
@@ -1409,9 +1440,7 @@ export class VfxRenderer {
     this.arrayLinkMesh.count = linkCount;
     this.arrayLinkMesh.visible = linkCount > 0;
     if (linkCount > 0) {
-      this.arrayLinkMesh.instanceMatrix.needsUpdate = true;
-      this.linkMetaAttr.needsUpdate = true;
-      this.linkTintAttr.needsUpdate = true;
+      uploadInstancePrefix(linkCount, this.arrayLinkMesh.instanceMatrix, this.linkMetaAttr, this.linkTintAttr);
     }
 
     // 8. Multi-style player projectiles (explicit attributes!)
@@ -1461,9 +1490,7 @@ export class VfxRenderer {
     this.playerProjMesh.count = pc;
     this.playerProjMesh.visible = pc > 0;
     if (pc > 0) {
-      this.playerProjMesh.instanceMatrix.needsUpdate = true;
-      this.projMetaAttr.needsUpdate = true;
-      this.projTintAttr.needsUpdate = true;
+      uploadInstancePrefix(pc, this.playerProjMesh.instanceMatrix, this.projMetaAttr, this.projTintAttr);
     }
 
     // 9. Sky Swords & Colossal Town-Peak Sword
@@ -1509,9 +1536,7 @@ export class VfxRenderer {
     this.skySwordMesh.count = swCount;
     this.skySwordMesh.visible = swCount > 0;
     if (swCount > 0) {
-      this.skySwordMesh.instanceMatrix.needsUpdate = true;
-      this.skySwordMetaAttr.needsUpdate = true;
-      this.skySwordTintAttr.needsUpdate = true;
+      uploadInstancePrefix(swCount, this.skySwordMesh.instanceMatrix, this.skySwordMetaAttr, this.skySwordTintAttr);
     }
 
     // 10. Meteor Ember falling comets & rising impact fire plumes
@@ -1561,9 +1586,7 @@ export class VfxRenderer {
     this.meteorMesh.count = mtCount;
     this.meteorMesh.visible = mtCount > 0;
     if (mtCount > 0) {
-      this.meteorMesh.instanceMatrix.needsUpdate = true;
-      this.meteorMetaAttr.needsUpdate = true;
-      this.meteorTintAttr.needsUpdate = true;
+      uploadInstancePrefix(mtCount, this.meteorMesh.instanceMatrix, this.meteorMetaAttr, this.meteorTintAttr);
     }
 
     // 11. Dual-layer cupped 3D Lotus / Fire Wave / Bagua Shockwave / Thunder Seal InstancedMesh
@@ -1607,9 +1630,7 @@ export class VfxRenderer {
     this.bloomLotusMesh.count = blCount;
     this.bloomLotusMesh.visible = blCount > 0;
     if (blCount > 0) {
-      this.bloomLotusMesh.instanceMatrix.needsUpdate = true;
-      this.lotusMetaAttr.needsUpdate = true;
-      this.lotusTintAttr.needsUpdate = true;
+      uploadInstancePrefix(blCount, this.bloomLotusMesh.instanceMatrix, this.lotusMetaAttr, this.lotusTintAttr);
     }
 
     // 12. Enemy projectiles
@@ -1628,8 +1649,7 @@ export class VfxRenderer {
     this.enemyProjMesh.count = epc;
     this.enemyProjMesh.visible = epc > 0;
     if (epc > 0) {
-      this.enemyProjMesh.instanceMatrix.needsUpdate = true;
-      if (this.enemyProjMesh.instanceColor) this.enemyProjMesh.instanceColor.needsUpdate = true;
+      uploadInstancePrefix(epc, this.enemyProjMesh.instanceMatrix, this.enemyProjMesh.instanceColor);
     }
 
     // 13. Instanced ink smoke & spirit sparks
@@ -1651,8 +1671,7 @@ export class VfxRenderer {
     this.particleMesh.count = ptc;
     this.particleMesh.visible = ptc > 0;
     if (ptc > 0) {
-      this.particleMesh.instanceMatrix.needsUpdate = true;
-      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+      uploadInstancePrefix(ptc, this.particleMesh.instanceMatrix, this.particleMesh.instanceColor);
     }
 
     // 14. Instanced directional hit-streak needles
@@ -1679,9 +1698,7 @@ export class VfxRenderer {
     this.hitStreakMesh.count = stc;
     this.hitStreakMesh.visible = stc > 0;
     if (stc > 0) {
-      this.hitStreakMesh.instanceMatrix.needsUpdate = true;
-      if (this.hitStreakMesh.instanceColor) this.hitStreakMesh.instanceColor.needsUpdate = true;
-      this.streakMetaAttr.needsUpdate = true;
+      uploadInstancePrefix(stc, this.hitStreakMesh.instanceMatrix, this.hitStreakMesh.instanceColor, this.streakMetaAttr);
     }
 
     this.lastSkySwords = swCount;
@@ -1719,9 +1736,7 @@ export class VfxRenderer {
     this.lootPillarMesh.count = lc;
     this.lootPillarMesh.visible = lc > 0;
     if (lc > 0) {
-      this.lootPillarMesh.instanceMatrix.needsUpdate = true;
-      this.lootMetaAttr.needsUpdate = true;
-      this.lootTintAttr.needsUpdate = true;
+      uploadInstancePrefix(lc, this.lootPillarMesh.instanceMatrix, this.lootMetaAttr, this.lootTintAttr);
     }
   }
 }

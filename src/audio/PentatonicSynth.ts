@@ -149,6 +149,16 @@ export class PentatonicSynth {
     return STAGE_SCALES[this.stageId].hz;
   }
 
+  /** Pause the whole audio graph while the tab is hidden (saves CPU/battery), resume on return. */
+  setBackgrounded(hidden: boolean): void {
+    if (!this.ctx) return;
+    if (hidden) {
+      if (this.ctx.state === "running") void this.ctx.suspend().catch(() => {});
+    } else if (this.ctx.state === "suspended") {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
   unlock(): void {
     if (this.unlocked) {
       if (this.ctx && this.ctx.state === "suspended") {
