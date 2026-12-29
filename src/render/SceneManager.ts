@@ -5,6 +5,8 @@ import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { CAMERA_PITCH_ORDER, CAMERA_PITCH_PRESETS } from "../data/worldContentData";
+import type { CameraPitchMode } from "../types";
 import { InkPostShader } from "./shaders/postShaders";
 
 class DrawCallProbePass extends Pass {
@@ -30,6 +32,9 @@ export class SceneManager {
   private readonly probePass: DrawCallProbePass;
   readonly ambientLight: THREE.AmbientLight;
   readonly dirLight: THREE.DirectionalLight;
+
+  pitchMode: CameraPitchMode = "scroll";
+  zoom = 1.0;
 
   private readonly camTarget = new THREE.Vector3(0, 0.8, -1.2);
   private readonly desiredCamPos = new THREE.Vector3(0, 26, 22);
@@ -120,6 +125,25 @@ export class SceneManager {
     return this.cinemaDim;
   }
 
+  setPitchMode(mode: CameraPitchMode): void {
+    this.pitchMode = mode;
+  }
+
+  cyclePitchMode(): CameraPitchMode {
+    const idx = CAMERA_PITCH_ORDER.indexOf(this.pitchMode);
+    this.pitchMode = CAMERA_PITCH_ORDER[(idx + 1) % CAMERA_PITCH_ORDER.length];
+    return this.pitchMode;
+  }
+
+  setZoom(z: number): number {
+    this.zoom = Math.max(0.72, Math.min(1.48, z));
+    return this.zoom;
+  }
+
+  adjustZoom(delta: number): number {
+    return this.setZoom(this.zoom + delta);
+  }
+
   resize(width: number, height: number): void {
     const w = Math.max(320, width);
     const h = Math.max(240, height);
@@ -174,24 +198,35 @@ export class SceneManager {
     meditating: boolean,
     swordIntent: number,
     menuOrbit: boolean,
-    bossActive = false
+    bossActive = false,
+    playerY = 0,
+    isTown = false
   ): void {
+    const preset = CAMERA_PITCH_PRESETS[this.pitchMode];
+    const zScale = this.zoom;
+    let baseFov = preset.fov;
+
     if (menuOrbit) {
       // Sweeping low-horizon Song-Yuan scroll vista revealing floating terrace, cliff pines, cloud sea & misty peaks
       const a = elapsed * 0.048;
       this.desiredCamPos.set(Math.sin(a) * 24, 14.5, 52 + Math.cos(a) * 4.5);
       this.desiredTarget.set(0, 4.2, -32);
+      baseFov = 46;
+    } else if (isTown) {
+      // Welcoming town perspective framing Paifang, NPCs & North Portal Dais clearly
+      this.desiredCamPos.set(playerX, playerY + preset.offsetY * 0.96 * zScale, playerZ + preset.offsetZ * 1.04 * zScale);
+      this.desiredTarget.set(playerX, playerY + 1.5, playerZ - 6.2);
     } else if (bossActive) {
       // Frame the towering boss centered on player without drifting off-screen across the grand realm
-      this.desiredCamPos.set(playerX, 25.0, playerZ + 35.5);
-      this.desiredTarget.set(playerX, 3.0, playerZ - 7.0);
+      this.desiredCamPos.set(playerX, playerY + preset.bossY * zScale, playerZ + preset.bossZ * zScale);
+      this.desiredTarget.set(playerX, playerY + 2.8, playerZ - 6.6);
     } else {
-      // Closer commercial 2.5D action camera (~1.42x larger silhouettes) while retaining full combat radius readability
+      // Adjustable 3-tier pitch + smooth mouse wheel zoom
       const sink = meditating ? 0.35 + swordIntent * 0.65 : 0;
-      const offsetY = 15.8 - sink * 1.8;
-      const offsetZ = 23.2 - sink * 1.6;
-      this.desiredCamPos.set(playerX, offsetY, playerZ + offsetZ);
-      this.desiredTarget.set(playerX, 1.30, playerZ - 5.2);
+      const offsetY = (preset.offsetY - sink * 1.6) * zScale;
+      const offsetZ = (preset.offsetZ - sink * 1.4) * zScale;
+      this.desiredCamPos.set(playerX, playerY + offsetY, playerZ + offsetZ);
+      this.desiredTarget.set(playerX, playerY + preset.lookY, playerZ + preset.lookZ);
     }
 
     const follow = Math.min(1, dt * (meditating ? 3.2 : 5.2));
@@ -203,7 +238,7 @@ export class SceneManager {
     this.kickX *= kickDecay;
     this.kickZ *= kickDecay;
     this.fovPunch *= Math.pow(0.002, dt);
-    const desiredFov = 46 - this.fovPunch;
+    const desiredFov = baseFov - this.fovPunch;
     if (Math.abs(this.camera.fov - desiredFov) > 0.02) {
       this.camera.fov = desiredFov;
       this.camera.updateProjectionMatrix();

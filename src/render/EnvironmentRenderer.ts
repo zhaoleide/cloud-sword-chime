@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { ARENA_RADIUS } from "../data/realmsData";
 import { getArenaRadiusAtAngle, getStageDef } from "../data/stagesData";
-import type { RealmDefinition, SceneryKey, StageDefinition } from "../types";
+import type { RealmDefinition, SceneryKey, SecretThemeOverride, StageDefinition } from "../types";
 import {
   CLOUD_FRAG,
   CLOUD_VERT,
@@ -34,6 +34,8 @@ export class EnvironmentRenderer {
   private readonly outerInst: THREE.InstancedMesh;
   private readonly sceneryTextures: Record<SceneryKey, THREE.Texture>;
   private stageDef: StageDefinition = getStageDef("terrace");
+  private secretTheme: SecretThemeOverride | null = null;
+  private townAtmosphere = false;
   private readonly cPine = new THREE.Color("#FFFFFF");
   private readonly cPineFar = new THREE.Color("#CFC8B8");
   private readonly cSecondary = new THREE.Color("#C8CEBE");
@@ -459,8 +461,62 @@ export class EnvironmentRenderer {
     this.inkTex.needsUpdate = true;
   }
 
+  applySecretTheme(override: SecretThemeOverride | null): void {
+    this.secretTheme = override;
+    if (override) {
+      this.townAtmosphere = false;
+      const tex = this.sceneryTextures[override.sceneryKey] ?? this.sceneryTextures.pine;
+      this.pineMatNear.map = tex;
+      this.pineMatNear.needsUpdate = true;
+      this.pineMatFar.map = tex;
+      this.pineMatFar.needsUpdate = true;
+      this.groundMat.uniforms.uGroundStyle.value = override.groundStyle ?? this.stageDef.groundStyle;
+      this.groundMat.uniforms.uRimStyle.value = override.rimStyle ?? this.stageDef.rimStyle;
+      this.groundMat.uniforms.uSecondaryColor.value.set(override.tintSecondary);
+      this.rebuildSceneryLayout({
+        ...this.stageDef,
+        layoutMode: override.layoutMode ?? this.stageDef.layoutMode,
+        rimStyle: override.rimStyle ?? this.stageDef.rimStyle,
+      });
+      this.lastDarkMix = override.baseDarkness;
+      if (
+        override.weatherStyle === "snowflakes" ||
+        override.weatherStyle === "rising_embers" ||
+        override.weatherStyle === "ghost_wisps" ||
+        override.weatherStyle === "lotus_petals"
+      ) {
+        this.rainMat.opacity = 0;
+        this.rainLines.visible = false;
+      }
+    }
+  }
+
+  setTownAtmosphere(isTown: boolean): void {
+    this.townAtmosphere = isTown;
+    if (isTown) {
+      this.secretTheme = null;
+      const tex = this.sceneryTextures.pine;
+      this.pineMatNear.map = tex;
+      this.pineMatNear.needsUpdate = true;
+      this.pineMatFar.map = tex;
+      this.pineMatFar.needsUpdate = true;
+      this.groundMat.uniforms.uGroundStyle.value = 0;
+      this.groundMat.uniforms.uRimStyle.value = 0;
+      this.groundMat.uniforms.uSecondaryColor.value.set("#CBD2BF");
+      this.rebuildSceneryLayout(getStageDef("terrace"));
+      this.rainMat.opacity = 0;
+      this.rainLines.visible = false;
+      this.lastDarkMix = 0;
+      this.clearInkMap();
+    } else {
+      this.setStage(this.stageDef);
+    }
+  }
+
   setStage(stage: StageDefinition): void {
     this.stageDef = stage;
+    this.townAtmosphere = false;
+    this.secretTheme = null;
     const tex = this.sceneryTextures[stage.sceneryKey] ?? this.sceneryTextures.pine;
     this.pineMatNear.map = tex;
     this.pineMatNear.needsUpdate = true;
@@ -511,8 +567,9 @@ export class EnvironmentRenderer {
       this.inkTex.needsUpdate = true;
     }
 
-    // World-locked palette: each of the 4 worlds keeps its unmistakable identity across cultivation realms!
+    // World-locked palette: town uses warm Song-Yuan morning mist; secret realms use override themes!
     const st = this.stageDef;
+    const sr = this.secretTheme;
     const lerpCol = (out: THREE.Color, a: string, b: string) => {
       this.tmpA.set(a);
       this.tmpB.set(b);
@@ -520,39 +577,41 @@ export class EnvironmentRenderer {
       return out;
     };
 
-    const gBase = this.cBase.set(st.tintGround);
-    const gAcc = this.cAccent.set(st.tintAccent);
-    const clA = this.cCloudA.set(st.tintCloudA);
-    const clB = this.cCloudB.set(st.tintCloudB);
-    const fog = this.cFog.set(st.tintFog);
-    const skyT = this.cSkyTop.set(st.tintSky);
-    const skyH = this.cSkyHor.set(st.tintHorizon);
-    this.cSecondary.set(st.tintSecondary);
+    const gBase = this.cBase.set(this.townAtmosphere ? "#EAE2CC" : sr ? sr.tintGround : st.tintGround);
+    const gAcc = this.cAccent.set(this.townAtmosphere ? "#8E8774" : sr ? sr.tintAccent : st.tintAccent);
+    const clA = this.cCloudA.set(this.townAtmosphere ? "#EFE8D5" : sr ? sr.tintCloudA : st.tintCloudA);
+    const clB = this.cCloudB.set(this.townAtmosphere ? "#C9C0AB" : sr ? sr.tintCloudB : st.tintCloudB);
+    const fog = this.cFog.set(this.townAtmosphere ? "#E6DEC9" : sr ? sr.tintFog : st.tintFog);
+    const skyT = this.cSkyTop.set(this.townAtmosphere ? "#C9D0CE" : sr ? sr.tintSky : st.tintSky);
+    const skyH = this.cSkyHor.set(this.townAtmosphere ? "#F1E9D7" : sr ? sr.tintHorizon : st.tintHorizon);
+    this.cSecondary.set(this.townAtmosphere ? "#CBD2BF" : sr ? sr.tintSecondary : st.tintSecondary);
 
     // Cultivation realm modulates mood/storm contrast instead of washing every map into identical grey
-    if (realm.id === "ascension") {
-      gBase.lerp(this.tmpA.set(realm.groundTint), 0.35);
-      fog.lerp(this.tmpA.set(realm.fogColor), 0.45);
-      skyT.lerp(this.tmpA.set(realm.skyTop), 0.42);
-      skyH.lerp(this.tmpA.set(realm.skyHorizon), 0.55);
-      clA.lerp(this.tmpA.set(realm.cloudColorA), 0.48);
-    } else if (st.world === "mortal") {
-      const mMix = st.id === "terrace" ? 0.85 : 0.30;
-      gBase.lerp(lerpCol(this.tmpA, realm.groundTint, nextRealm.groundTint), mMix * (realm.id === "qi" ? 0.25 : 0.65));
-      fog.lerp(lerpCol(this.tmpA, realm.fogColor, nextRealm.fogColor), mMix * 0.62);
-      skyT.lerp(lerpCol(this.tmpA, realm.skyTop, nextRealm.skyTop), mMix * 0.72);
-      skyH.lerp(lerpCol(this.tmpA, realm.skyHorizon, nextRealm.skyHorizon), mMix * 0.55);
-      clA.lerp(lerpCol(this.tmpA, realm.cloudColorA, nextRealm.cloudColorA), mMix * 0.5);
-      clB.lerp(lerpCol(this.tmpA, realm.cloudColorB, nextRealm.cloudColorB), mMix * 0.5);
-      if (st.id === "terrace") {
-        gAcc.lerp(lerpCol(this.tmpA, realm.groundAccent, nextRealm.groundAccent), 0.75);
-      }
-    } else {
-      // Demon / Immortal / Divine: preserve 88%+ of signature world palette!
-      const subtleStorm = realm.id === "core" ? 0.14 : realm.id === "nascent" ? 0.18 : 0.0;
-      if (subtleStorm > 0) {
-        skyT.lerp(this.tmpA.set("#0E111A"), subtleStorm);
-        fog.lerp(this.tmpA.set("#161A26"), subtleStorm * 0.75);
+    if (!this.townAtmosphere && !sr) {
+      if (realm.id === "ascension") {
+        gBase.lerp(this.tmpA.set(realm.groundTint), 0.35);
+        fog.lerp(this.tmpA.set(realm.fogColor), 0.45);
+        skyT.lerp(this.tmpA.set(realm.skyTop), 0.42);
+        skyH.lerp(this.tmpA.set(realm.skyHorizon), 0.55);
+        clA.lerp(this.tmpA.set(realm.cloudColorA), 0.48);
+      } else if (st.world === "mortal") {
+        const mMix = st.id === "terrace" ? 0.85 : 0.30;
+        gBase.lerp(lerpCol(this.tmpA, realm.groundTint, nextRealm.groundTint), mMix * (realm.id === "qi" ? 0.25 : 0.65));
+        fog.lerp(lerpCol(this.tmpA, realm.fogColor, nextRealm.fogColor), mMix * 0.62);
+        skyT.lerp(lerpCol(this.tmpA, realm.skyTop, nextRealm.skyTop), mMix * 0.72);
+        skyH.lerp(lerpCol(this.tmpA, realm.skyHorizon, nextRealm.skyHorizon), mMix * 0.55);
+        clA.lerp(lerpCol(this.tmpA, realm.cloudColorA, nextRealm.cloudColorA), mMix * 0.5);
+        clB.lerp(lerpCol(this.tmpA, realm.cloudColorB, nextRealm.cloudColorB), mMix * 0.5);
+        if (st.id === "terrace") {
+          gAcc.lerp(lerpCol(this.tmpA, realm.groundAccent, nextRealm.groundAccent), 0.75);
+        }
+      } else {
+        // Demon / Immortal / Divine: preserve 88%+ of signature world palette!
+        const subtleStorm = realm.id === "core" ? 0.14 : realm.id === "nascent" ? 0.18 : 0.0;
+        if (subtleStorm > 0) {
+          skyT.lerp(this.tmpA.set("#0E111A"), subtleStorm);
+          fog.lerp(this.tmpA.set("#161A26"), subtleStorm * 0.75);
+        }
       }
     }
 
@@ -569,10 +628,11 @@ export class EnvironmentRenderer {
       0.299 * this.groundMat.uniforms.uBaseColor.value.r +
       0.587 * this.groundMat.uniforms.uBaseColor.value.g +
       0.114 * this.groundMat.uniforms.uBaseColor.value.b;
+    const baseDark = this.townAtmosphere ? 0.0 : sr ? sr.baseDarkness : st.baseDarkness;
     const targetDark =
-      realm.id === "ascension"
+      !this.townAtmosphere && !sr && realm.id === "ascension"
         ? 0.0
-        : Math.max(st.baseDarkness, gLum < 0.25 ? 0.85 : gLum < 0.36 ? 0.52 : 0.0);
+        : Math.max(baseDark, gLum < 0.25 ? 0.85 : gLum < 0.36 ? 0.52 : 0.0);
     this.lastDarkMix += (targetDark - this.lastDarkMix) * smooth;
 
     this.cloudMatA.uniforms.uColorA.value.lerp(clA, smooth);
@@ -586,12 +646,36 @@ export class EnvironmentRenderer {
     if (scene.background instanceof THREE.Color) scene.background.lerp(fog, smooth);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.lerp(fog, smooth);
-      const baseFogD = st.world === "divine" ? 0.0056 : st.world === "demon" ? 0.0074 : THREE.MathUtils.lerp(realm.fogDensity, nextRealm.fogDensity, blend);
+      const baseFogD = this.townAtmosphere
+        ? 0.0044
+        : sr
+          ? sr.baseDarkness > 0.4 ? 0.0072 : 0.0056
+          : st.world === "divine"
+            ? 0.0056
+            : st.world === "demon"
+              ? 0.0074
+              : THREE.MathUtils.lerp(realm.fogDensity, nextRealm.fogDensity, blend);
       scene.fog.density += (baseFogD - scene.fog.density) * smooth;
     }
 
-    const baseAmb = st.world === "demon" ? 0.88 : st.world === "divine" ? 0.96 : THREE.MathUtils.lerp(realm.ambientIntensity, nextRealm.ambientIntensity, blend);
-    const baseDir = st.world === "demon" ? 1.05 : st.world === "divine" ? 1.18 : THREE.MathUtils.lerp(realm.dirIntensity, nextRealm.dirIntensity, blend);
+    const baseAmb = this.townAtmosphere
+      ? 1.08
+      : sr
+        ? sr.baseDarkness > 0.4 ? 0.88 : 1.0
+        : st.world === "demon"
+          ? 0.88
+          : st.world === "divine"
+            ? 0.96
+            : THREE.MathUtils.lerp(realm.ambientIntensity, nextRealm.ambientIntensity, blend);
+    const baseDir = this.townAtmosphere
+      ? 1.24
+      : sr
+        ? sr.baseDarkness > 0.4 ? 1.06 : 1.18
+        : st.world === "demon"
+          ? 1.05
+          : st.world === "divine"
+            ? 1.18
+            : THREE.MathUtils.lerp(realm.dirIntensity, nextRealm.dirIntensity, blend);
     ambientLight.intensity += (baseAmb - ambientLight.intensity) * smooth;
     dirLight.intensity += (baseDir - dirLight.intensity) * smooth;
 
@@ -602,18 +686,21 @@ export class EnvironmentRenderer {
       this.mountainMats[i].uniforms.uInkColor.value.lerp(this.tmpA, smooth);
     }
 
-    const pineTarget =
-      realm.id === "ascension"
-        ? "#E6D2A8"
-        : st.world === "mortal" && st.id === "terrace" && (realm.id === "core" || realm.id === "nascent")
-          ? "#3B4754"
-          : st.tintPine;
+    const pineTarget = this.townAtmosphere
+      ? "#DCE2D6"
+      : sr
+        ? "#E6E0D6"
+        : realm.id === "ascension"
+          ? "#E6D2A8"
+          : st.world === "mortal" && st.id === "terrace" && (realm.id === "core" || realm.id === "nascent")
+            ? "#3B4754"
+            : st.tintPine;
     this.pineMatNear.color.lerp(this.cPine.set(pineTarget), smooth);
     this.cPineFar.set(pineTarget).lerp(fog, 0.42);
     this.pineMatFar.color.lerp(this.cPineFar, smooth);
 
     // 9 distinct weather particle styles per map!
-    const ws = st.weatherStyle;
+    const ws = this.townAtmosphere ? "lotus_petals" : sr ? sr.weatherStyle : st.weatherStyle;
     let rainTarget = 0;
     let rainColorHex = "#9AAAB0";
     let wantAdditive = false;
@@ -672,7 +759,13 @@ export class EnvironmentRenderer {
 
     // Floating / rising / fluttering motes per WeatherStyle
     this.dustPoints.position.set(playerX, 0, playerZ);
-    const dustColor = realm.id === "ascension" ? "#F2CF78" : st.dustColor;
+    const dustColor = this.townAtmosphere
+      ? "#F0DFB0"
+      : sr
+        ? sr.dustColor
+        : realm.id === "ascension"
+          ? "#F2CF78"
+          : st.dustColor;
     this.dustMat.color.lerp(this.tmpA.set(dustColor), smooth);
     const targetSize =
       ws === "ghost_wisps" ? 0.62 : ws === "snowflakes" ? 0.48 : ws === "lotus_petals" ? 0.52 : ws === "rising_embers" ? 0.42 : 0.36;

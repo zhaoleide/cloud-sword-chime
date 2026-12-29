@@ -40,6 +40,15 @@ import {
 } from "../data/rpgData";
 import { clampPointToStage, getArenaRadiusAtAngle, getStageDef } from "../data/stagesData";
 import { generateVerdictPoem } from "../data/verdictPoems";
+import {
+  CAMERA_PITCH_PRESETS,
+  getQuestById,
+  MAIN_QUESTS,
+  SECRET_REALM_THEMES,
+  TOWN_NPCS,
+  TOWN_PORTAL_POS,
+  TOWN_RADIUS,
+} from "../data/worldContentData";
 import { DynamicLightPool } from "../render/DynamicLightPool";
 import { EntityRenderer } from "../render/EntityRenderer";
 import type { EntityTexturePack } from "../render/EntityRenderer";
@@ -47,10 +56,15 @@ import { EnvironmentRenderer } from "../render/EnvironmentRenderer";
 import { SceneManager } from "../render/SceneManager";
 import { VfxRenderer } from "../render/VfxRenderer";
 import type { VfxTexturePack } from "../render/VfxRenderer";
+import { WorldPropsRenderer } from "../render/WorldPropsRenderer";
 import { FloatingCombatText } from "../ui/FloatingCombatText";
+import { WorldMapSystem } from "../world/WorldMapSystem";
 import type {
+  ActiveDialogueHud,
   ArtId,
   AutoSalvageRarity,
+  CameraPitchMode,
+  CavePanelTab,
   DamageSourceId,
   DebugGameState,
   DifficultyId,
@@ -61,7 +75,9 @@ import type {
   HudSnapshot,
   ImmortalFormTier,
   MeridianId,
+  NpcId,
   PaceMode,
+  QuestTrackerHud,
   RealmId,
   RelicId,
   RootId,
@@ -74,6 +90,7 @@ import type {
   TreasureId,
   UpgradeChoice,
   VerdictRecord,
+  WorldLabelItem,
 } from "../types";
 import { SaveSystem } from "./SaveSystem";
 
@@ -104,6 +121,7 @@ export class GameEngine {
   readonly arts = new DivineArtsSystem();
   readonly director = new RealmDirector();
   readonly loot = new LootAndTreasureSystem();
+  readonly worldMap = new WorldMapSystem();
 
   readonly sceneMgr: SceneManager;
   readonly lightPool = new DynamicLightPool();
@@ -111,8 +129,13 @@ export class GameEngine {
   readonly env: EnvironmentRenderer;
   readonly entities: EntityRenderer;
   readonly vfx: VfxRenderer;
+  readonly worldProps: WorldPropsRenderer;
 
-  mode: GameMode = "menu";
+  mode: GameMode = "town";
+  townPanelOpen = false;
+  activeDialogueNpc: NpcId | null = null;
+  fullMapOpen = false;
+  onTownTabChange?: (tab: CavePanelTab) => void;
   elapsed = 0; // Syncs with director.progressionElapsed (freezes while Boss alive)
   wallElapsed = 0; // Actual survival clock
   xp = 0;
@@ -158,6 +181,7 @@ export class GameEngine {
   private runLevelsGained = 0;
   private notifiedRealmCap = false;
   private currentLifeOnKill = 0;
+  private breakableTickAccum = 0;
   private lastRpgCombatPower = 0;
   private lastRpgAtk = 0;
   private lastRpgDef = 0;
@@ -174,22 +198,27 @@ export class GameEngine {
     this.onHudUpdate = callbacks.onHudUpdate;
     this.synth = new PentatonicSynth(this.save.snapshot.muted);
     this.sceneMgr = new SceneManager(canvas);
+    this.sceneMgr.setPitchMode(this.save.snapshot.cameraPitchMode ?? "scroll");
+    this.sceneMgr.setZoom(this.save.snapshot.cameraZoom ?? 1.0);
+
+    const sceneryMap = {
+      pine: textures.pine,
+      bamboo: textures.bamboo,
+      swords: textures.swords,
+      frost: textures.frost,
+      lava_spire: textures.lava_spire,
+      bone_banner: textures.bone_banner,
+      demon_monolith: textures.demon_monolith,
+      lotus_pavilion: textures.lotus_pavilion,
+      jade_palace: textures.jade_palace,
+      star_pillar: textures.star_pillar,
+      thunder_halberd: textures.thunder_halberd,
+      chaos_sword: textures.chaos_sword,
+    };
+
     this.env = new EnvironmentRenderer(
       this.sceneMgr.scene,
-      {
-        pine: textures.pine,
-        bamboo: textures.bamboo,
-        swords: textures.swords,
-        frost: textures.frost,
-        lava_spire: textures.lava_spire,
-        bone_banner: textures.bone_banner,
-        demon_monolith: textures.demon_monolith,
-        lotus_pavilion: textures.lotus_pavilion,
-        jade_palace: textures.jade_palace,
-        star_pillar: textures.star_pillar,
-        thunder_halberd: textures.thunder_halberd,
-        chaos_sword: textures.chaos_sword,
-      },
+      sceneryMap,
       this.lightPool.positions,
       this.lightPool.colors
     );
@@ -203,6 +232,16 @@ export class GameEngine {
       ancientSword: textures.ancientSword,
       brushSlash: textures.brushSlash,
     });
+    this.worldProps = new WorldPropsRenderer(
+      this.sceneMgr.scene,
+      sceneryMap,
+      textures.immortalTiers ?? [textures.immortal]
+    );
+
+    // Connect 3D obstacle collision & platform height smoothing to player and monsters
+    this.player.obstacleResolver = (x, z, r) => this.worldMap.resolveCollision(x, z, r);
+    this.player.heightGetter = (x, z) => this.worldMap.getTerrainHeight(x, z);
+    this.horde.obstacleResolver = (x, z, r) => this.worldMap.resolveCollision(x, z, r);
 
     // Wire combat hit audio, counter-hit feedback, calligraphic damage popups & archer enemy shots
     this.horde.onHitFeedback = (school, isHeavy, isCounter) => {
@@ -214,7 +253,7 @@ export class GameEngine {
       }
     };
     this.horde.onDamageRecorded = (source, dealt, killed, isCounter) => {
-      if (this.mode === "menu") return;
+      if (this.mode === "menu" || this.mode === "town") return;
       this.recordDamageStat(source, dealt, killed);
       if (isCounter) this.counterHits += 1;
     };
@@ -245,7 +284,7 @@ export class GameEngine {
     this.arts.applyRpgLoadout(this.save.snapshot);
     this.syncPlayerForm(0, true);
     this.bindEvents(canvas);
-    this.pushHud();
+    this.enterTown(false);
   }
 
   private applyCultivationSnapshot() {
@@ -297,7 +336,7 @@ export class GameEngine {
     const snap = this.save.snapshot;
     const tier = computeRpgFormTier(snap.rpgRealmIndex, snap.playerLevel);
     const name = IMMORTAL_FORM_NAMES[tier];
-    const isMenu = this.mode === "menu";
+    const isMenu = this.mode === "menu" || this.mode === "town";
     const prevTier = this.player.formTier;
     this.player.formTier = tier;
     this.player.formName = name;
@@ -326,7 +365,7 @@ export class GameEngine {
     this.arts.spawnBloomLotus(
       major ? 3 : 2,
       this.player.x,
-      0.16,
+      this.player.y + 0.16,
       this.player.z,
       major ? 7.8 : 5.4,
       major ? 1.05 : 0.72,
@@ -344,12 +383,52 @@ export class GameEngine {
   private bindEvents(canvas: HTMLCanvasElement): void {
     const onKeyDown = (e: KeyboardEvent) => {
       this.synth.unlock();
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Tab"].includes(e.code)) {
         e.preventDefault();
       }
       this.keys.add(e.code);
 
-      if (e.code === "Space" && this.mode === "playing") {
+      if (e.code === "Escape" && !e.repeat) {
+        if (this.activeDialogueNpc) {
+          this.closeDialogue();
+          return;
+        }
+        if (this.fullMapOpen) {
+          this.toggleFullMap(false);
+          return;
+        }
+        if (this.townPanelOpen) {
+          this.closeTownPanel();
+          return;
+        }
+        if (this.mode === "playing" || this.mode === "paused") {
+          this.togglePause();
+        }
+        return;
+      }
+
+      if (e.code === "Tab" && !e.repeat) {
+        if ((this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc) || this.mode === "playing") {
+          this.toggleFullMap();
+        }
+        return;
+      }
+
+      if (e.code === "KeyV" && !e.repeat) {
+        if ((this.mode === "town" && !this.townPanelOpen) || this.mode === "playing" || this.mode === "paused") {
+          this.cycleCameraPitch();
+        }
+        return;
+      }
+
+      if (e.code === "KeyF" && !e.repeat) {
+        if ((this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen) || (this.mode === "playing" && !this.fullMapOpen)) {
+          this.interactNearest();
+        }
+        return;
+      }
+
+      if (e.code === "Space" && (this.mode === "playing" || (this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen))) {
         this.dashQueued = true;
       } else if ((e.code === "KeyE" || e.code === "Digit1") && !e.repeat && this.mode === "playing") {
         this.castTreasure(0);
@@ -361,7 +440,7 @@ export class GameEngine {
         this.extractRun();
       } else if (e.code === "KeyM" && !e.repeat) {
         this.toggleMute();
-      } else if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat && (this.mode === "playing" || this.mode === "paused")) {
+      } else if (e.code === "KeyP" && !e.repeat && (this.mode === "playing" || this.mode === "paused")) {
         this.togglePause();
       } else if (this.mode === "levelup" || this.mode === "encounter") {
         if (e.code === "Digit1") this.selectChoice(0);
@@ -384,9 +463,26 @@ export class GameEngine {
 
     const onPointerDown = (e: PointerEvent) => {
       this.synth.unlock();
-      if (e.pointerType !== "touch" && e.button === 0 && this.mode === "playing") {
-        this.mouseActive = true;
+      if (e.pointerType === "touch" || e.button !== 0) return;
+      const canTownWalk = this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen;
+      if (this.mode === "playing" || canTownWalk) {
         updateMouseNdc(e.clientX, e.clientY);
+        if (canTownWalk) {
+          const hit = this.sceneMgr.screenToGround(this.mouseNdcX, this.mouseNdcY);
+          if (hit) {
+            for (const npc of TOWN_NPCS) {
+              if (Math.hypot(hit.x - npc.x, hit.z - npc.z) < 3.0 && Math.hypot(this.player.x - npc.x, this.player.z - npc.z) < 9.5) {
+                this.interactNpc(npc.id);
+                return;
+              }
+            }
+            if (Math.hypot(hit.x - TOWN_PORTAL_POS.x, hit.z - TOWN_PORTAL_POS.z) < 5.5 && Math.hypot(this.player.x - TOWN_PORTAL_POS.x, this.player.z - TOWN_PORTAL_POS.z) < 10.5) {
+              this.openTownPanel("campaign");
+              return;
+            }
+          }
+        }
+        this.mouseActive = true;
       }
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -394,6 +490,14 @@ export class GameEngine {
     };
     const onPointerUp = () => {
       this.mouseActive = false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      const canZoom =
+        (this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen) ||
+        (this.mode === "playing" && !this.fullMapOpen);
+      if (!canZoom) return;
+      e.preventDefault();
+      this.adjustCameraZoom(e.deltaY > 0 ? 0.08 : -0.08);
     };
     const onBlur = () => {
       this.keys.clear();
@@ -411,6 +515,7 @@ export class GameEngine {
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("blur", onBlur);
@@ -421,6 +526,7 @@ export class GameEngine {
 
     this.cleanupListeners.push(
       () => canvas.removeEventListener("pointerdown", onPointerDown),
+      () => canvas.removeEventListener("wheel", onWheel),
       () => window.removeEventListener("pointermove", onPointerMove),
       () => window.removeEventListener("pointerup", onPointerUp),
       () => window.removeEventListener("blur", onBlur),
@@ -433,7 +539,9 @@ export class GameEngine {
 
   queueDash(): void {
     this.synth.unlock();
-    if (this.mode === "playing") this.dashQueued = true;
+    if (this.mode === "playing" || (this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen)) {
+      this.dashQueued = true;
+    }
   }
 
   private triggerHitstop(duration: number, bypassCooldown = false): void {
@@ -536,17 +644,24 @@ export class GameEngine {
 
     this.env.setStage(stageDef);
     this.synth.setStageMode(stageDef.id);
+    this.worldMap.buildExpedition(stageDef.id, runKind, secretRealmId);
+    const srTheme = runKind === "secret_realm" && secretRealmId ? SECRET_REALM_THEMES[secretRealmId] : null;
+    this.env.applySecretTheme(srTheme);
+    this.worldProps.syncWorld(this.worldMap, stageDef, srTheme);
+
     const cult = this.applyCultivationSnapshot();
     const rpg = computeRpgPlayerStats(snap);
+    this.player.inTown = false;
     this.player.reset(root, rootLv, cult);
+    this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z);
     this.player.maxHp = rpg.maxHp;
     this.player.hp = rpg.maxHp;
     this.rerollsLeft = cult.rerollsPerRun;
     this.maxRerolls = cult.rerollsPerRun;
     this.revivesLeft = cult.revivesPerRun;
-    this.player.stageRimStyle = stageDef.rimStyle;
+    this.player.stageRimStyle = srTheme?.rimStyle ?? stageDef.rimStyle;
     this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
-    this.horde.stageRimStyle = stageDef.rimStyle;
+    this.horde.stageRimStyle = srTheme?.rimStyle ?? stageDef.rimStyle;
     this.horde.reset();
     this.loot.reset();
 
@@ -571,6 +686,9 @@ export class GameEngine {
     this.sceneMgr.setMonoInvert(0);
 
     this.mode = "playing";
+    this.townPanelOpen = false;
+    this.activeDialogueNpc = null;
+    this.fullMapOpen = false;
     this.elapsed = 0;
     this.wallElapsed = 0;
     this.level = snap.playerLevel;
@@ -702,14 +820,402 @@ export class GameEngine {
   }
 
   returnToMenu(): void {
-    this.mode = "menu";
+    this.enterTown(false);
+  }
+
+  enterTown(openPanel = false, tab?: CavePanelTab): void {
+    this.mode = "town";
+    this.townPanelOpen = openPanel;
+    this.activeDialogueNpc = null;
+    this.fullMapOpen = false;
     this.levelUpBurstTimer = 0;
     this.player.levelUpBurst = 0;
+    this.player.inTown = true;
+    this.player.swordIntent = 0;
+    this.player.meditateProgress = 0;
+    this.player.stillTimer = 0;
+    this.player.dashTimer = 0;
+    this.player.state = "idle";
+    this.player.x = 0;
+    this.player.z = 9.5;
+    this.player.facingX = 0;
+    this.player.facingZ = -1;
+    this.player.facingSign = 1;
+    this.keys.clear();
+    this.mouseActive = false;
+    this.dashQueued = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+
+    this.horde.reset();
+    this.loot.reset();
+    this.director.zones.length = 0;
+    this.director.tribulation.active = false;
+    this.director.tribulation.bossKind = "none";
+
+    this.worldMap.buildTown();
+    this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z);
+    this.env.setTownAtmosphere(true);
+    this.worldProps.syncWorld(this.worldMap, getStageDef("terrace"), null);
+    this.synth.setStageMode("terrace");
     this.combatText.clear(true);
     this.sceneMgr.setMonoInvert(0);
+
+    const rpg = computeRpgPlayerStats(this.save.snapshot);
+    this.player.maxHp = rpg.maxHp;
+    this.player.hp = rpg.maxHp;
+    this.level = this.save.snapshot.playerLevel;
+    this.xp = this.save.snapshot.playerXp;
+    this.xpNeeded = rpgXpForLevel(this.level);
+
     this.applyCultivationSnapshot();
     this.syncPlayerForm(0, true);
+    if (tab) this.onTownTabChange?.(tab);
     this.pushHud();
+  }
+
+  openTownPanel(tab?: CavePanelTab): void {
+    if (this.mode !== "town") {
+      this.enterTown(true, tab);
+      return;
+    }
+    this.townPanelOpen = true;
+    this.activeDialogueNpc = null;
+    this.fullMapOpen = false;
+    if (tab) this.onTownTabChange?.(tab);
+    this.pushHud();
+  }
+
+  closeTownPanel(): void {
+    this.townPanelOpen = false;
+    this.pushHud();
+  }
+
+  cycleCameraPitch(): CameraPitchMode {
+    const next = this.sceneMgr.cyclePitchMode();
+    this.save.setCameraPitchMode(next);
+    const preset = CAMERA_PITCH_PRESETS[next];
+    this.showNotice(`视角切换 · ${preset.label} (${preset.degLabel})`, 1.9);
+    this.pushHud();
+    return next;
+  }
+
+  setCameraPitch(mode: CameraPitchMode): void {
+    this.sceneMgr.setPitchMode(mode);
+    this.save.setCameraPitchMode(mode);
+    const preset = CAMERA_PITCH_PRESETS[mode];
+    this.showNotice(`视角切换 · ${preset.label} (${preset.degLabel})`, 1.9);
+    this.pushHud();
+  }
+
+  adjustCameraZoom(delta: number): number {
+    const z = this.sceneMgr.adjustZoom(delta);
+    this.save.setCameraZoom(z);
+    this.pushHud();
+    return z;
+  }
+
+  setCameraZoom(zoom: number): number {
+    const z = this.sceneMgr.setZoom(zoom);
+    this.save.setCameraZoom(z);
+    this.pushHud();
+    return z;
+  }
+
+  toggleFullMap(force?: boolean): void {
+    if (this.mode !== "town" && this.mode !== "playing") return;
+    if (this.townPanelOpen || this.activeDialogueNpc) return;
+    this.fullMapOpen = force !== undefined ? force : !this.fullMapOpen;
+    this.pushHud();
+  }
+
+  interactNpc(id: NpcId): void {
+    this.activeDialogueNpc = id;
+    this.fullMapOpen = false;
+    this.townPanelOpen = false;
+    this.save.recordQuestEvent("talk_npc", 1);
+    this.synth.playPickup();
+    this.pushHud();
+  }
+
+  closeDialogue(): void {
+    this.activeDialogueNpc = null;
+    this.pushHud();
+  }
+
+  claimActiveQuest(): boolean {
+    const res = this.save.claimActiveQuestReward();
+    if (!res.ok) return false;
+    this.applyCultivationSnapshot();
+    this.synth.playBreakthrough();
+    this.triggerAscensionVfx(false);
+    this.showNotice(
+      res.nextQuestTitle
+        ? `主线完成 · ${res.rewardText} · 新任务：${res.nextQuestTitle}`
+        : `主线圆满 · ${res.rewardText}`,
+      4.2
+    );
+    this.pushHud();
+    return true;
+  }
+
+  goToQuestTarget(): void {
+    const q = getQuestById(this.save.snapshot.activeQuestId ?? null);
+    if (!q) return;
+    this.activeDialogueNpc = null;
+    this.fullMapOpen = false;
+    if (q.targetMode === "town") {
+      this.openTownPanel("equipment");
+    } else if (q.targetMode === "secret_realm" && q.targetSecretRealm) {
+      this.startSecretRealmRun(q.targetSecretRealm);
+    } else if (q.targetMode === "campaign" && q.targetStage) {
+      if (this.save.snapshot.unlockedStages.includes(q.targetStage)) {
+        this.startCampaignRun(q.targetStage);
+      } else {
+        this.openTownPanel("campaign");
+      }
+    }
+  }
+
+  interactNearest(): void {
+    const bossActive = this.director.tribulation.active && this.director.tribulation.bossKind !== "none";
+    const target = this.worldMap.findNearestInteractable(
+      this.player.x,
+      this.player.z,
+      bossActive,
+      this.director.bossReadyToSummon
+    );
+    if (!target) return;
+    if (target.kind === "npc") {
+      this.interactNpc(target.id as NpcId);
+    } else if (target.kind === "portal") {
+      this.openTownPanel("campaign");
+    } else if (target.kind === "chest") {
+      this.openChest(target.id);
+    } else if (target.kind === "boss_altar") {
+      if (this.director.bossReadyToSummon) {
+        this.summonChapterBoss(false);
+      } else {
+        this.showNotice("古钟余韵未满，先清扫更多妖潮！", 2.0);
+      }
+    }
+  }
+
+  openChest(id: string): boolean {
+    const chest = this.worldMap.openChestById(id);
+    if (!chest) return false;
+    this.synth.playBreakthrough();
+    this.sceneMgr.triggerShockwave(chest.x, chest.z, 0.032);
+    const lv = Math.max(this.director.targetEnemyLevel, this.save.snapshot.playerLevel);
+    const diffBonus = DIFFICULTIES_DATA[this.director.difficulty].rarityBonus;
+    const minRarity = chest.tier === "jade" ? "immortal" : chest.tier === "gilt" ? "epic" : "treasure";
+    const dropCount = chest.tier === "jade" ? 2 : 1;
+
+    for (let i = 0; i < dropCount; i++) {
+      const it = generateEquipmentDrop(lv + (chest.tier === "jade" ? 1 : 0), diffBonus + 0.35, {
+        guaranteedMin: minRarity,
+      });
+      const meta = EQUIP_RARITY_META[it.rarity];
+      const ang = i * 2.2 + 0.5;
+      this.loot.spawnGroundLoot({
+        x: chest.x + Math.cos(ang) * 1.9,
+        z: chest.z + Math.sin(ang) * 1.9,
+        kind: "equip",
+        rarity: it.rarity,
+        label: `【${meta.name}】${it.name}`,
+        colorHex: meta.color,
+        equipItem: it,
+      });
+    }
+    this.loot.spawnGroundLoot({
+      x: chest.x - 1.4,
+      z: chest.z + 1.2,
+      kind: "stones",
+      rarity: "spirit",
+      label: `灵石 ×${chest.tier === "jade" ? 160 : chest.tier === "gilt" ? 110 : 75}`,
+      colorHex: "#55C4B8",
+      amount: chest.tier === "jade" ? 160 : chest.tier === "gilt" ? 110 : 75,
+    });
+    this.save.addCurrency("iron", chest.tier === "jade" ? 28 : chest.tier === "gilt" ? 18 : 12);
+    const becameReady = this.save.recordQuestEvent("open_chests", 1);
+    this.showNotice(
+      becameReady
+        ? `开启${chest.name}！主线目标已达成，可回镇领奖！`
+        : `开启${chest.name} · 灵光冲天！`,
+      3.0
+    );
+    this.pushHud();
+    return true;
+  }
+
+  smashBreakablesInRadius(x: number, z: number, radius: number): number {
+    const hit = this.worldMap.hitBreakablesInRadius(x, z, radius);
+    if (hit.length === 0) return 0;
+    for (const b of hit) {
+      this.horde.spawnDirectionalBurst(b.x, b.y + 0.7, b.z, 0, -1, 5, 0.85, 0.72, 0.42, 6.4, 0.25, true);
+      this.save.addCurrency("stones", 18);
+      this.horde.spawnOrb(b.x, b.z, 0, 18);
+    }
+    this.synth.playPickup();
+    const becameReady = this.save.recordQuestEvent("break_props", hit.length);
+    if (becameReady) {
+      this.showNotice("主线目标已达成！回云深仙镇找玄机长老领奖", 3.4);
+    } else if (this.worldMap.breakablesBroken <= 3 || this.worldMap.breakablesBroken % 4 === 0) {
+      this.showNotice(`击碎灵瓮 ×${hit.length} · 灵石 +${18 * hit.length} · 回春丹`, 1.8);
+    }
+    return hit.length;
+  }
+
+  private formatQuestRewards(qId: string): string {
+    const q = getQuestById(qId);
+    if (!q) return "";
+    const r = q.rewards;
+    const parts = [`灵石+${r.stones}`, `玄铁+${r.iron}`, `破境丹+${r.pills}`, `悟道点+${r.dao}`];
+    if (r.essence) parts.push(`灵粹+${r.essence}`);
+    if (r.equipRarity) parts.push(`${EQUIP_RARITY_META[r.equipRarity].name}装备`);
+    return parts.join(" · ");
+  }
+
+  private buildQuestTracker(): QuestTrackerHud | null {
+    const q = getQuestById(this.save.snapshot.activeQuestId ?? null);
+    if (!q) return null;
+    const objs = q.objectives.map((o) => {
+      const cur = this.save.getQuestObjectiveProgress(o);
+      return { label: o.label, current: cur, target: o.target, done: cur >= o.target };
+    });
+    return {
+      questId: q.id,
+      index: q.index,
+      title: q.title,
+      summary: q.summary,
+      ready: objs.every((o) => o.done),
+      objectives: objs,
+      targetMode: q.targetMode,
+      targetStage: q.targetStage,
+      targetSecretRealm: q.targetSecretRealm,
+      completedCount: this.save.snapshot.completedQuests?.length ?? 0,
+      totalQuests: MAIN_QUESTS.length,
+    };
+  }
+
+  private buildDialogueHud(): ActiveDialogueHud | null {
+    if (!this.activeDialogueNpc) return null;
+    const npc = TOWN_NPCS.find((n) => n.id === this.activeDialogueNpc);
+    if (!npc) return null;
+    if (npc.id === "elder_xuanji") {
+      const q = getQuestById(this.save.snapshot.activeQuestId ?? null);
+      if (q) {
+        const objs = q.objectives.map((o) => {
+          const cur = this.save.getQuestObjectiveProgress(o);
+          return { label: o.label, current: cur, target: o.target, done: cur >= o.target };
+        });
+        const ready = objs.every((o) => o.done);
+        return {
+          npcId: npc.id,
+          npcName: npc.name,
+          npcTitle: npc.title,
+          npcColor: npc.color,
+          lines: ready ? q.completeDialogue : q.introDialogue,
+          questSection: {
+            title: `第${q.index}环 · ${q.title}`,
+            ready,
+            objectives: objs,
+            rewardText: this.formatQuestRewards(q.id),
+            targetMode: q.targetMode,
+            targetStage: q.targetStage,
+            targetSecretRealm: q.targetSecretRealm,
+          },
+        };
+      }
+      return {
+        npcId: npc.id,
+        npcName: npc.name,
+        npcTitle: npc.title,
+        npcColor: npc.color,
+        lines: ["你已圆满达成全部十二环封神主线！往后仍可前往太虚神界与无尽秘境问道巅峰。"],
+      };
+    }
+    return {
+      npcId: npc.id,
+      npcName: npc.name,
+      npcTitle: npc.title,
+      npcColor: npc.color,
+      lines: npc.greeting,
+      caveTab: npc.caveTab,
+      actionLabel: npc.actionLabel,
+    };
+  }
+
+  private buildTownWorldLabels(nearbyId: string | null): WorldLabelItem[] {
+    const hasQuest = Boolean(getQuestById(this.save.snapshot.activeQuestId ?? null));
+    const questReady = this.save.isActiveQuestReady();
+    const labels: WorldLabelItem[] = TOWN_NPCS.map((n) => {
+      const baseY = this.worldMap.getTerrainHeight(n.x, n.z);
+      const badge: "!" | "?" | "F" | undefined =
+        n.id === "elder_xuanji" && hasQuest
+          ? questReady
+            ? "?"
+            : "!"
+          : nearbyId === n.id
+            ? "F"
+            : undefined;
+      return {
+        x: n.x,
+        y: baseY + 3.85,
+        z: n.z,
+        text: n.name,
+        subText: n.title,
+        color: n.color,
+        badge,
+        prominent: nearbyId === n.id || (n.id === "elder_xuanji" && questReady),
+      };
+    });
+    if (this.worldMap.portalPos) {
+      const p = this.worldMap.portalPos;
+      labels.push({
+        x: p.x,
+        y: this.worldMap.getTerrainHeight(p.x, p.z) + 4.4,
+        z: p.z,
+        text: "山门传送阵",
+        subText: "主线征途 / 试炼秘境",
+        color: "#43BCB6",
+        badge: nearbyId === "town_portal" ? "F" : undefined,
+        prominent: nearbyId === "town_portal",
+      });
+    }
+    return labels;
+  }
+
+  private buildCombatWorldLabels(nearbyId: string | null, bossActive: boolean): WorldLabelItem[] {
+    const labels: WorldLabelItem[] = [];
+    for (const c of this.worldMap.chests) {
+      if (c.opened) continue;
+      if (Math.hypot(this.player.x - c.x, this.player.z - c.z) > 28) continue;
+      labels.push({
+        x: c.x,
+        y: c.y + 2.2,
+        z: c.z,
+        text: c.name,
+        color: c.color,
+        badge: nearbyId === c.id ? "F" : undefined,
+        prominent: nearbyId === c.id,
+      });
+    }
+    if (this.worldMap.bossAltarPos && !bossActive) {
+      const bp = this.worldMap.bossAltarPos;
+      if (Math.hypot(this.player.x - bp.x, this.player.z - bp.z) <= 32) {
+        labels.push({
+          x: bp.x,
+          y: this.worldMap.getTerrainHeight(bp.x, bp.z) + 6.4,
+          z: bp.z,
+          text: this.director.bossReadyToSummon ? "敲钟唤首领" : "古钟祭坛",
+          color: "#E5B94C",
+          badge: nearbyId === "boss_altar" ? "F" : undefined,
+          prominent: this.director.bossReadyToSummon,
+        });
+      }
+    }
+    return labels;
   }
 
   togglePause(): void {
@@ -740,11 +1246,13 @@ export class GameEngine {
 
   setRunMode(mode: "campaign" | "secret_realm"): void {
     this.save.setRunMode(mode);
-    if (mode === "secret_realm") {
-      const sDef = SECRET_REALMS_DATA[this.save.snapshot.selectedSecretRealm];
-      this.env.setStage(getStageDef(sDef.biomeStage));
-    } else {
-      this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
+    if (this.mode !== "town") {
+      if (mode === "secret_realm") {
+        const sDef = SECRET_REALMS_DATA[this.save.snapshot.selectedSecretRealm];
+        this.env.setStage(getStageDef(sDef.biomeStage));
+      } else {
+        this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
+      }
     }
     this.pushHud();
   }
@@ -753,11 +1261,13 @@ export class GameEngine {
     this.save.selectSecretRealm(id);
     const sDef = SECRET_REALMS_DATA[id];
     const stageDef = getStageDef(sDef.biomeStage);
-    this.env.setStage(stageDef);
-    this.player.stageRimStyle = stageDef.rimStyle;
-    this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
-    this.horde.stageRimStyle = stageDef.rimStyle;
-    this.synth.setStageMode(stageDef.id);
+    if (this.mode !== "town") {
+      this.env.setStage(stageDef);
+      this.player.stageRimStyle = stageDef.rimStyle;
+      this.player.stageSpeedBonus = stageDef.moveSpeedBonus;
+      this.horde.stageRimStyle = stageDef.rimStyle;
+      this.synth.setStageMode(stageDef.id);
+    }
     this.pushHud();
   }
 
@@ -912,7 +1422,11 @@ export class GameEngine {
       this.applyCultivationSnapshot();
       this.arts.applyRpgLoadout(this.save.snapshot);
       this.syncPlayerForm(0, true);
-      this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
+      this.sceneMgr.setPitchMode(this.save.snapshot.cameraPitchMode ?? "scroll");
+      this.sceneMgr.setZoom(this.save.snapshot.cameraZoom ?? 1.0);
+      if (this.mode !== "town") {
+        this.env.setStage(getStageDef(this.save.snapshot.selectedStage));
+      }
       this.showNotice("存档导入成功！", 2.4);
       this.pushHud();
     }
@@ -928,11 +1442,13 @@ export class GameEngine {
     if (this.save.selectStage(stage)) {
       this.save.setRunMode("campaign");
       const def = getStageDef(stage);
-      this.env.setStage(def);
-      this.player.stageRimStyle = def.rimStyle;
-      this.player.stageSpeedBonus = def.moveSpeedBonus;
-      this.horde.stageRimStyle = def.rimStyle;
-      this.synth.setStageMode(stage);
+      if (this.mode !== "town") {
+        this.env.setStage(def);
+        this.player.stageRimStyle = def.rimStyle;
+        this.player.stageSpeedBonus = def.moveSpeedBonus;
+        this.horde.stageRimStyle = def.rimStyle;
+        this.synth.setStageMode(stage);
+      }
       this.pushHud();
     }
   }
@@ -942,11 +1458,13 @@ export class GameEngine {
     const ok = this.save.unlockStage(stage, def.unlockCost);
     if (ok) {
       this.synth.playPickup();
-      this.env.setStage(def);
-      this.player.stageRimStyle = def.rimStyle;
-      this.player.stageSpeedBonus = def.moveSpeedBonus;
-      this.horde.stageRimStyle = def.rimStyle;
-      this.synth.setStageMode(stage);
+      if (this.mode !== "town") {
+        this.env.setStage(def);
+        this.player.stageRimStyle = def.rimStyle;
+        this.player.stageSpeedBonus = def.moveSpeedBonus;
+        this.horde.stageRimStyle = def.rimStyle;
+        this.synth.setStageMode(stage);
+      }
     }
     this.pushHud();
     return ok;
@@ -1117,6 +1635,7 @@ export class GameEngine {
 
     if (payload.isElite) {
       this.elitesKilled += 1;
+      this.save.recordQuestEvent("kill_elites", 1);
       this.synth.playArmorBreak();
       this.triggerHitstop(0.028, false);
       if (this.save.snapshot.selectedRelic === "jade_cleave") {
@@ -1584,6 +2103,7 @@ export class GameEngine {
         }
       } else if (this.director.runKind === "secret_realm") {
         this.save.recordSecretWave(this.director.secretRealmId, this.director.secretWave);
+        this.save.recordQuestEvent("secret_realm_run", 1);
       }
     }
 
@@ -1652,7 +2172,7 @@ export class GameEngine {
 
   step(dt: number): void {
     this.ambientElapsed += dt;
-    this.env.inCombat = this.mode !== "menu";
+    this.env.inCombat = this.mode !== "menu" && this.mode !== "town";
     if (this.noticeTimer > 0) this.noticeTimer = Math.max(0, this.noticeTimer - dt);
     if (this.hitstopCooldown > 0) this.hitstopCooldown = Math.max(0, this.hitstopCooldown - dt);
     if (this.levelUpBurstTimer > 0) {
@@ -1663,7 +2183,7 @@ export class GameEngine {
       this.mode === "levelup"
         ? Math.max(rawBurst, 0.52 + 0.12 * Math.sin(this.ambientElapsed * 4.0))
         : rawBurst;
-    this.syncPlayerForm(dt, this.mode === "menu");
+    this.syncPlayerForm(dt, this.mode === "menu" || this.mode === "town");
 
     const realmInfo = getRealmAtTime(
       this.elapsed,
@@ -1674,6 +2194,107 @@ export class GameEngine {
     const darkStormMix = this.env.darkMix;
     const bossActive =
       this.director.tribulation.active && isFinalAscensionBoss(this.director.tribulation.bossKind);
+
+    if (this.mode === "town") {
+      if (!this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen) {
+        let mx = this.touchMoveX;
+        let mz = this.touchMoveZ;
+        if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) mz -= 1;
+        if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) mz += 1;
+        if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) mx -= 1;
+        if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) mx += 1;
+
+        let mouseWorldX = this.player.x;
+        let mouseWorldZ = this.player.z;
+        if (this.mouseActive) {
+          const hit = this.sceneMgr.screenToGround(this.mouseNdcX, this.mouseNdcY);
+          if (hit) {
+            mouseWorldX = hit.x;
+            mouseWorldZ = hit.z;
+          }
+        }
+        const dashPressed = this.dashQueued;
+        this.dashQueued = false;
+        this.player.update(
+          dt,
+          { moveX: mx, moveZ: mz, dashPressed, mouseActive: this.mouseActive, mouseWorldX, mouseWorldZ },
+          0,
+          0,
+          this.arts.passives.get("wind_step") ?? 0,
+          0,
+          0,
+          false
+        );
+        this.worldMap.updateRegion(this.player.x, this.player.z);
+      } else {
+        this.dashQueued = false;
+      }
+
+      const rain = this.env.update(
+        dt,
+        this.ambientElapsed,
+        this.player.x,
+        this.player.z,
+        realmInfo.realm,
+        realmInfo.nextRealm,
+        realmInfo.blend,
+        this.sceneMgr.scene,
+        this.sceneMgr.ambientLight,
+        this.sceneMgr.dirLight
+      );
+      this.synth.update(dt, true, rain, false);
+      this.sceneMgr.updateCamera(
+        dt,
+        this.ambientElapsed,
+        this.player.x,
+        this.player.z,
+        false,
+        0,
+        false,
+        false,
+        this.player.y,
+        true
+      );
+      this.worldProps.update(this.ambientElapsed, this.player.x, this.player.y, this.player.z, this.worldMap, this.sceneMgr.camera);
+      this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, undefined);
+      this.entities.update(
+        this.ambientElapsed,
+        this.player,
+        this.horde,
+        this.director.tribulation,
+        this.sceneMgr.camera,
+        this.sceneMgr.cameraRight,
+        this.sceneMgr.cameraUp,
+        0,
+        false
+      );
+      this.vfx.update(
+        this.ambientElapsed,
+        this.player,
+        this.arts,
+        this.director,
+        this.horde,
+        this.sceneMgr.cameraRight,
+        this.sceneMgr.cameraUp,
+        undefined,
+        true
+      );
+      const showLabels = !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen;
+      const nearby = this.worldMap.findNearestInteractable(this.player.x, this.player.z, false, false);
+      this.combatText.updateAndRender(
+        dt,
+        this.sceneMgr.camera,
+        showLabels,
+        undefined,
+        showLabels ? this.buildTownWorldLabels(nearby?.id ?? null) : undefined
+      );
+      this.hudAccum += dt;
+      if (this.hudAccum >= 0.1) {
+        this.hudAccum = 0;
+        this.pushHud();
+      }
+      return;
+    }
 
     if (this.mode !== "playing") {
       const rain = this.env.update(
@@ -1697,8 +2318,11 @@ export class GameEngine {
         false,
         this.player.swordIntent,
         this.mode === "menu",
-        bossActive
+        bossActive,
+        this.player.y,
+        false
       );
+      this.worldProps.update(this.ambientElapsed, this.player.x, this.player.y, this.player.z, this.worldMap, this.sceneMgr.camera);
       this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
       this.entities.update(
         this.ambientElapsed,
@@ -1719,7 +2343,8 @@ export class GameEngine {
         this.horde,
         this.sceneMgr.cameraRight,
         this.sceneMgr.cameraUp,
-        this.loot.groundLoot
+        this.loot.groundLoot,
+        false
       );
       this.combatText.updateAndRender(0, this.sceneMgr.camera, false);
       return;
@@ -1737,8 +2362,11 @@ export class GameEngine {
         false,
         this.player.swordIntent,
         false,
-        bossActive
+        bossActive,
+        this.player.y,
+        false
       );
+      this.worldProps.update(this.ambientElapsed, this.player.x, this.player.y, this.player.z, this.worldMap, this.sceneMgr.camera);
       this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
       this.entities.update(
         this.ambientElapsed,
@@ -1759,9 +2387,17 @@ export class GameEngine {
         this.horde,
         this.sceneMgr.cameraRight,
         this.sceneMgr.cameraUp,
-        this.loot.groundLoot
+        this.loot.groundLoot,
+        false
       );
-      this.combatText.updateAndRender(dt * 0.45, this.sceneMgr.camera, this.mode === "playing", this.loot.groundLoot);
+      const nearby = this.worldMap.findNearestInteractable(this.player.x, this.player.z, bossActive, this.director.bossReadyToSummon);
+      this.combatText.updateAndRender(
+        dt * 0.45,
+        this.sceneMgr.camera,
+        true,
+        this.loot.groundLoot,
+        this.buildCombatWorldLabels(nearby?.id ?? null, bossActive)
+      );
       return;
     }
 
@@ -1807,6 +2443,17 @@ export class GameEngine {
       stillnessRelic
     );
 
+    const enteredRegion = this.worldMap.updateRegion(this.player.x, this.player.z);
+    if (enteredRegion) {
+      this.showNotice(`踏入「${enteredRegion}」`, 2.2);
+    }
+
+    this.breakableTickAccum += dt;
+    if (this.breakableTickAccum >= 0.16) {
+      this.breakableTickAccum = 0;
+      this.smashBreakablesInRadius(this.player.x, this.player.z, 3.4);
+    }
+
     if (justFilledIntent) {
       this.synth.playIntentFull();
     }
@@ -1821,6 +2468,7 @@ export class GameEngine {
 
     if (dashedThisTick) {
       this.arts.onDashTrail(this.player.x, this.player.z, this.player, this.horde, combatCb);
+      this.smashBreakablesInRadius(this.player.x, this.player.z, 3.8);
     }
 
     if (cleave) {
@@ -1841,6 +2489,7 @@ export class GameEngine {
         this.horde,
         combatCb
       );
+      this.smashBreakablesInRadius(cleave.x, cleave.z, 6.5);
       if (this.director.isInsideBambooVortex(cleave.x, cleave.z)) {
         this.arts.spawnBambooLeaves(
           cleave.x,
@@ -1906,7 +2555,7 @@ export class GameEngine {
             }
           } else if (res.hitRealmCap && !this.notifiedRealmCap) {
             this.notifiedRealmCap = true;
-            this.showNotice("境界已臻圆满 · 回洞府「渡劫破境」解锁更高上限！", 3.6);
+            this.showNotice("境界已臻圆满 · 回云深仙镇「渡劫破境」解锁更高上限！", 3.6);
           }
           if (Math.random() < 0.25) this.synth.playPickup();
         }
@@ -1942,8 +2591,11 @@ export class GameEngine {
       this.player.state === "meditating",
       this.player.swordIntent,
       false,
-      bossActive
+      bossActive,
+      this.player.y,
+      false
     );
+    this.worldProps.update(this.ambientElapsed, this.player.x, this.player.y, this.player.z, this.worldMap, this.sceneMgr.camera);
     this.lightPool.update(this.ambientElapsed, this.player, this.arts, this.director, this.loot.groundLoot);
     this.entities.update(
       this.ambientElapsed,
@@ -1964,14 +2616,22 @@ export class GameEngine {
       this.horde,
       this.sceneMgr.cameraRight,
       this.sceneMgr.cameraUp,
-      this.loot.groundLoot
+      this.loot.groundLoot,
+      false
     );
 
     if (this.pendingBiasLevelup && this.mode === "playing") {
       this.pendingBiasLevelup = false;
       this.openLevelUp(true);
     }
-    this.combatText.updateAndRender(dt, this.sceneMgr.camera, this.mode === "playing", this.loot.groundLoot);
+    const nearby = this.worldMap.findNearestInteractable(this.player.x, this.player.z, bossActive, this.director.bossReadyToSummon);
+    this.combatText.updateAndRender(
+      dt,
+      this.sceneMgr.camera,
+      true,
+      this.loot.groundLoot,
+      this.buildCombatWorldLabels(nearby?.id ?? null, bossActive)
+    );
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.08) {
@@ -1981,7 +2641,7 @@ export class GameEngine {
   }
 
   renderFrame(): void {
-    if (this.mode !== "playing") {
+    if (this.mode !== "playing" && this.mode !== "town") {
       this.combatText.updateAndRender(0, this.sceneMgr.camera, false);
     }
     this.sceneMgr.render();
@@ -1994,8 +2654,35 @@ export class GameEngine {
       this.ascended
     );
     const mainDef = ARTS_DATA[this.arts.mainArtId];
-    const stageDef = getStageDef(this.mode === "menu" ? this.save.snapshot.selectedStage : this.director.stageId);
+    const isHub = this.mode === "menu" || this.mode === "town";
+    const stageDef = getStageDef(isHub ? this.save.snapshot.selectedStage : this.director.stageId);
     const { skillStats, metrics } = this.buildRunStats();
+    const bossActive = this.director.tribulation.active && this.director.tribulation.bossKind !== "none";
+    const curPitch = this.sceneMgr.pitchMode;
+    const pitchPreset = CAMERA_PITCH_PRESETS[curPitch];
+    const questTracker = this.buildQuestTracker();
+    const interactTarget =
+      this.mode === "town" && !this.townPanelOpen && !this.activeDialogueNpc && !this.fullMapOpen
+        ? this.worldMap.findNearestInteractable(this.player.x, this.player.z, false, false)
+        : this.mode === "playing" && !this.fullMapOpen
+          ? this.worldMap.findNearestInteractable(
+              this.player.x,
+              this.player.z,
+              bossActive,
+              this.director.bossReadyToSummon
+            )
+          : null;
+    const srTheme =
+      !this.worldMap.isTown && this.director.runKind === "secret_realm"
+        ? SECRET_REALM_THEMES[this.director.secretRealmId]
+        : null;
+    const displayPlaceName = this.worldMap.isTown
+      ? "云深仙镇"
+      : srTheme
+        ? srTheme.name
+        : stageDef.name;
+    const activeRim = this.worldMap.isTown ? 0 : srTheme?.rimStyle ?? stageDef.rimStyle;
+
     this.onHudUpdate({
       mode: this.mode,
       elapsed: this.elapsed,
@@ -2004,7 +2691,7 @@ export class GameEngine {
       paceMode: this.save.snapshot.paceMode,
       stageId: stageDef.id,
       stageName: stageDef.name,
-      calamityLevel: this.mode === "menu" ? this.save.snapshot.calamityLevel : this.director.calamityLevel,
+      calamityLevel: isHub ? this.save.snapshot.calamityLevel : this.director.calamityLevel,
       selectedRelic: this.save.snapshot.selectedRelic,
       realmId: realmInfo.realm.id,
       realmName: realmInfo.realm.name,
@@ -2078,8 +2765,8 @@ export class GameEngine {
       cultivationTitle: this.player.cultivation.realmTitle,
       cultivationRank: this.player.cultivation.totalRanks,
       latestVerdict: this.latestVerdict,
-      difficulty: this.mode === "menu" ? this.save.snapshot.difficulty : this.director.difficulty,
-      difficultyName: DIFFICULTIES_DATA[this.mode === "menu" ? this.save.snapshot.difficulty : this.director.difficulty].name,
+      difficulty: isHub ? this.save.snapshot.difficulty : this.director.difficulty,
+      difficultyName: DIFFICULTIES_DATA[isHub ? this.save.snapshot.difficulty : this.director.difficulty].name,
       runKind: this.director.runKind,
       rpgRealmIndex: this.save.snapshot.rpgRealmIndex,
       rpgRealmName: RPG_REALMS_DATA[this.save.snapshot.rpgRealmIndex].name,
@@ -2112,26 +2799,39 @@ export class GameEngine {
       compass: {
         realmId: realmInfo.realm.id,
         world: stageDef.world,
-        stageName: stageDef.name,
-        rimStyle: stageDef.rimStyle,
-        groundStyle: stageDef.groundStyle,
+        stageName: displayPlaceName,
+        rimStyle: activeRim,
+        groundStyle: srTheme?.groundStyle ?? stageDef.groundStyle,
         isDarkScene: this.env.isDarkScene,
-        arenaRadius: ARENA_RADIUS,
+        arenaRadius: this.worldMap.isTown ? TOWN_RADIUS : ARENA_RADIUS,
         playerX: this.player.x,
         playerZ: this.player.z,
         facingX: this.player.facingX,
         facingZ: this.player.facingZ,
         zones: this.director.zones.map((z) => ({ kind: z.kind, x: z.x, z: z.z, color: z.color })),
-        boss:
-          this.director.tribulation.active && this.director.tribulation.bossKind !== "none"
-            ? {
-                x: this.director.tribulation.bossX,
-                z: this.director.tribulation.bossZ,
-                name: this.director.tribulation.bossName,
-              }
-            : null,
-        elapsed: this.elapsed,
+        boss: bossActive
+          ? {
+              x: this.director.tribulation.bossX,
+              z: this.director.tribulation.bossZ,
+              name: this.director.tribulation.bossName,
+            }
+          : null,
+        elapsed: this.ambientElapsed,
       },
+      // v6.0 HUD payloads (no Fog of War)
+      townPanelOpen: this.townPanelOpen,
+      cameraPitchMode: curPitch,
+      cameraPitchLabel: pitchPreset.label,
+      cameraZoom: this.sceneMgr.zoom,
+      interactTarget,
+      questTracker,
+      activeDialogue: this.buildDialogueHud(),
+      fullMapOpen: this.fullMapOpen,
+      currentRegionName: this.worldMap.currentRegionName,
+      mapOverlayData: this.worldMap.getOverlayData(
+        this.save.isActiveQuestReady(),
+        Boolean(questTracker)
+      ),
     });
   }
 
@@ -2173,7 +2873,15 @@ export class GameEngine {
       else if (m.kind === "shield_guard") arch.shield_guard += 1;
     }
 
-    const stageDef = getStageDef(this.mode === "menu" ? this.save.snapshot.selectedStage : this.director.stageId);
+    const isHub = this.mode === "menu" || this.mode === "town";
+    const stageDef = getStageDef(isHub ? this.save.snapshot.selectedStage : this.director.stageId);
+    const bossActive = this.director.tribulation.active && this.director.tribulation.bossKind !== "none";
+    const nearby = this.worldMap.findNearestInteractable(
+      this.player.x,
+      this.player.z,
+      bossActive,
+      this.director.bossReadyToSummon
+    );
     return {
       mode: this.mode,
       fps: this.fps,
@@ -2188,10 +2896,10 @@ export class GameEngine {
       groundStyle: stageDef.groundStyle,
       rimStyle: stageDef.rimStyle,
       unlockedStagesCount: this.save.snapshot.unlockedStages.length,
-      calamityLevel: this.mode === "menu" ? this.save.snapshot.calamityLevel : this.director.calamityLevel,
+      calamityLevel: isHub ? this.save.snapshot.calamityLevel : this.director.calamityLevel,
       selectedRelic: this.save.snapshot.selectedRelic,
       runDamageBonus: Number(this.arts.runDamageBonus.toFixed(3)),
-      arenaRadius: ARENA_RADIUS,
+      arenaRadius: this.worldMap.isTown ? TOWN_RADIUS : ARENA_RADIUS,
       realm: realmInfo.realm.id,
       realmName: realmInfo.realm.name,
       subRealm: realmInfo.subRealmName,
@@ -2250,7 +2958,7 @@ export class GameEngine {
         playerActionPose: this.entities.currentActionPose,
       },
       v5: {
-        difficulty: this.mode === "menu" ? this.save.snapshot.difficulty : this.director.difficulty,
+        difficulty: isHub ? this.save.snapshot.difficulty : this.director.difficulty,
         runKind: this.director.runKind,
         playerLevel: this.save.snapshot.playerLevel,
         rpgRealmIndex: this.save.snapshot.rpgRealmIndex,
@@ -2277,6 +2985,26 @@ export class GameEngine {
         treasureEssence: this.save.snapshot.treasureEssence,
         clearedChaptersCount: this.save.snapshot.clearedChapters.length,
       },
+      v6: {
+        inTown: this.worldMap.isTown,
+        townPanelOpen: this.townPanelOpen,
+        cameraPitchMode: this.sceneMgr.pitchMode,
+        cameraZoom: Number(this.sceneMgr.zoom.toFixed(2)),
+        activeQuestId: this.save.snapshot.activeQuestId ?? null,
+        questAccepted: this.save.snapshot.questAccepted !== false,
+        questCompletedCount: this.save.snapshot.completedQuests?.length ?? 0,
+        nearbyInteractId: nearby?.id ?? null,
+        obstaclesCount: this.worldMap.obstacles.length,
+        platformsCount: this.worldMap.platforms.length,
+        chestsOpened: this.worldMap.chestsOpened,
+        chestsTotal: this.worldMap.chests.length,
+        breakablesBroken: this.worldMap.breakablesBroken,
+        breakablesTotal: this.worldMap.breakables.length,
+        currentRegionName: this.worldMap.currentRegionName,
+        playerY: Number(this.player.y.toFixed(2)),
+        fullMapOpen: this.fullMapOpen,
+        activeSecretTheme: this.worldMap.secretRealmId,
+      },
     };
   }
 
@@ -2291,7 +3019,7 @@ export class GameEngine {
   }
 
   debugJumpStage(stage: "foundation" | "core" | "nascent" | "dragon"): void {
-    if (this.mode === "menu" || this.mode === "victory" || this.mode === "defeat") {
+    if (this.mode === "menu" || this.mode === "town" || this.mode === "victory" || this.mode === "defeat") {
       this.startNewRun();
     }
     this.mode = "playing";
@@ -2427,14 +3155,22 @@ export class GameEngine {
   }
 
   debugSetPlayerPos(x: number, z: number): void {
-    const p = clampPointToStage(x, z, this.player.stageRimStyle, 2.5);
-    this.player.x = p.x;
-    this.player.z = p.z;
+    const resolved = this.worldMap.resolveCollision(x, z, 0.72);
+    if (this.worldMap.isTown) {
+      this.player.x = resolved.x;
+      this.player.z = resolved.z;
+    } else {
+      const p = clampPointToStage(resolved.x, resolved.z, this.player.stageRimStyle, 2.5);
+      this.player.x = p.x;
+      this.player.z = p.z;
+    }
+    this.player.y = this.worldMap.getTerrainHeight(this.player.x, this.player.z);
+    this.worldMap.updateRegion(this.player.x, this.player.z);
     this.pushHud();
   }
 
   debugMaxFusionPair(fusionId: FusionId): void {
-    if (this.mode === "menu" || this.mode === "victory" || this.mode === "defeat") {
+    if (this.mode === "menu" || this.mode === "town" || this.mode === "victory" || this.mode === "defeat") {
       this.startNewRun();
     }
     this.mode = "playing";

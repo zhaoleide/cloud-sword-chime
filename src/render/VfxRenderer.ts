@@ -880,7 +880,8 @@ export class VfxRenderer {
     horde: HordeManager,
     camRight: THREE.Vector3,
     camUp: THREE.Vector3,
-    groundLoot?: GroundLootSlot[]
+    groundLoot?: GroundLootSlot[],
+    isTown = false
   ): void {
     this.lootPillarMat.uniforms.uTime.value = elapsed;
     this.particleMat.uniforms.uCameraRight.value.copy(camRight);
@@ -901,14 +902,14 @@ export class VfxRenderer {
 
     // 1. Taiji meditation rings & 《周天星斗大阵》 starry dome
     const qiankunLv = arts.passives.get("qiankun_mind") ?? 0;
-    const hasStarry = arts.fusions.has("starry_array");
+    const hasStarry = !isTown && arts.fusions.has("starry_array");
     const medRadius = player.getMeditationRadius(qiankunLv, hasStarry);
-    const activeMed = player.state === "meditating" ? 1 : player.meditateProgress;
-    const showGauge = player.swordIntent > 0.02 || activeMed > 0.02 || hasStarry;
+    const activeMed = isTown ? 0 : player.state === "meditating" ? 1 : player.meditateProgress;
+    const showGauge = !isTown && (player.swordIntent > 0.02 || activeMed > 0.02 || hasStarry);
     const starryMix = hasStarry ? Math.max(0.75, activeMed) : 0;
 
     this.taijiLower.visible = showGauge;
-    this.taijiLower.position.set(player.x, 0.05, player.z);
+    this.taijiLower.position.set(player.x, player.y + 0.05, player.z);
     const baseSize = activeMed > 0.15 || hasStarry ? medRadius * 2 : 5.6;
     this.taijiLower.scale.set(baseSize, 1, baseSize);
     this.taijiLowerMat.uniforms.uTime.value = elapsed;
@@ -917,8 +918,8 @@ export class VfxRenderer {
     this.taijiLowerMat.uniforms.uOpacity.value = Math.max(hasStarry ? 0.85 : 0.28, activeMed * 0.94);
     this.taijiLowerMat.uniforms.uColor.value.set(hasStarry ? "#C59B27" : "#2B7A78");
 
-    this.taijiUpper.visible = activeMed > 0.05 || hasStarry;
-    this.taijiUpper.position.set(player.x, 0.28 + Math.sin(elapsed * 2.0) * 0.06, player.z);
+    this.taijiUpper.visible = !isTown && (activeMed > 0.05 || hasStarry);
+    this.taijiUpper.position.set(player.x, player.y + 0.28 + Math.sin(elapsed * 2.0) * 0.06, player.z);
     this.taijiUpper.scale.set(medRadius * 1.9, 1, medRadius * 1.9);
     this.taijiUpper.rotation.y = -elapsed * 0.35;
     this.taijiUpperMat.uniforms.uTime.value = elapsed;
@@ -928,11 +929,11 @@ export class VfxRenderer {
     this.taijiUpperMat.uniforms.uColor.value.set(hasStarry ? "#E8C354" : "#2B7A78");
 
     // 2. Twin orbit silk ring
-    const orbitLv = arts.subArts.get("twin_orbit") ?? 0;
+    const orbitLv = isTown ? 0 : arts.subArts.get("twin_orbit") ?? 0;
     if (orbitLv > 0) {
       const r = 3.1 + orbitLv * 0.45;
       this.twinRingMesh.visible = true;
-      this.twinRingMesh.position.set(player.x, 0.35, player.z);
+      this.twinRingMesh.position.set(player.x, player.y + 0.35, player.z);
       this.twinRingMesh.scale.set(r, 1, r);
       this.twinRingMat.uniforms.uTime.value = elapsed;
     } else {
@@ -958,7 +959,7 @@ export class VfxRenderer {
       const aMat = this.artifactMats[i];
       const rm = this.ribbonMeshes[i];
       const rMat = this.ribbonMats[i];
-      const s = arts.swords[i];
+      const s = isTown ? undefined : arts.swords[i];
       if (!s) {
         am.visible = false;
         rm.visible = false;

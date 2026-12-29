@@ -21,12 +21,16 @@ export interface CleaveEvent {
 
 export class PlayerController {
   x = 0;
+  y = 0;
   z = 0;
   vx = 0;
   vz = 0;
   facingX = 0;
   facingZ = -1;
   facingSign = 1;
+  inTown = false;
+  obstacleResolver: ((x: number, z: number, radius: number) => { x: number; z: number }) | null = null;
+  heightGetter: ((x: number, z: number) => number) | null = null;
 
   hp = 120;
   maxHp = 120;
@@ -78,6 +82,7 @@ export class PlayerController {
 
   reset(root: RootId, rootLevel: number, cultivation: CultivationBonuses = this.cultivation): void {
     this.x = 0;
+    this.y = 0;
     this.z = 0;
     this.vx = 0;
     this.vz = 0;
@@ -273,7 +278,7 @@ export class PlayerController {
     const dashCdFactor = windStepLevel > 0 ? Math.max(0.5, 1 - (0.15 + (windStepLevel - 1) * 0.075)) : 1;
     // Active dash or active unsheathe trigger via Space
     if (input.dashPressed && this.dashCooldown <= 0 && this.dashTimer <= 0) {
-      if (this.swordIntent >= 0.5) {
+      if (!this.inTown && this.swordIntent >= 0.5) {
         cleave = this.consumeIntentCleave(breathHarmonyLevel);
       }
       this.dashDirX = isMovingInput ? mx : this.facingX;
@@ -296,17 +301,24 @@ export class PlayerController {
       this.state = "dashing";
     } else if (isMovingInput) {
       // Moving out of stillness with >=50% sword intent automatically unleashes!
-      if (this.swordIntent >= 0.5) {
+      if (!this.inTown && this.swordIntent >= 0.5) {
         cleave = this.consumeIntentCleave(breathHarmonyLevel);
       }
-      const speed = 9.2 * this.getSpeedMultiplier(windStepLevel);
+      const speed = (this.inTown ? 10.6 : 9.2) * this.getSpeedMultiplier(windStepLevel);
       this.vx = mx * speed;
       this.vz = mz * speed;
       this.x += this.vx * dt;
       this.z += this.vz * dt;
       this.stillTimer = 0;
       this.meditateProgress = Math.max(0, this.meditateProgress - dt * 5);
-      this.state = this.cleaveFlashTimer > 0.12 ? "cleaving" : "moving";
+      this.state = !this.inTown && this.cleaveFlashTimer > 0.12 ? "cleaving" : "moving";
+    } else if (this.inTown) {
+      this.vx *= Math.pow(0.001, dt);
+      this.vz *= Math.pow(0.001, dt);
+      this.stillTimer = 0;
+      this.meditateProgress = 0;
+      this.swordIntent = 0;
+      this.state = "idle";
     } else {
       // Decelerate and enter serene stillness after 0.35s (0.22s with jade_stillness relic)
       const stillThreshold = stillnessRelic ? 0.22 : 0.35;
@@ -350,10 +362,19 @@ export class PlayerController {
       this.heal(this.extraRegenPerSec * dt);
     }
 
-    // Keep player inside the current world's exact shaped terrace boundary
-    const clamped = clampPointToStage(this.x, this.z, this.stageRimStyle, 2.5);
-    this.x = clamped.x;
-    this.z = clamped.z;
+    // Keep player outside solid obstacles and inside stage / town boundary
+    if (this.obstacleResolver) {
+      const res = this.obstacleResolver(this.x, this.z, 0.72);
+      this.x = res.x;
+      this.z = res.z;
+    }
+    if (!this.inTown) {
+      const clamped = clampPointToStage(this.x, this.z, this.stageRimStyle, 2.5);
+      this.x = clamped.x;
+      this.z = clamped.z;
+    }
+    const targetY = this.heightGetter ? this.heightGetter(this.x, this.z) : 0;
+    this.y += (targetY - this.y) * Math.min(1, dt * 16);
 
     return { cleave, justFilledIntent, dashedThisTick };
   }

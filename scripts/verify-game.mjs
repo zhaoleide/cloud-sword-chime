@@ -136,14 +136,68 @@ async function main() {
     await page.waitForTimeout(500);
     await page.evaluate(() => window.advanceTime?.(400));
 
-    // ====== 1. v5.0 Mortal Lv.1 Start, 5-Tier Difficulty, CSC5 Backup, Secret Realm, Loot, Gear, Ch.1 & Tribulation ======
+    // ====== 1. v6.0 Cloud-Deep Town Hub, Camera, NPC Dialogue, Tab World Map (No Fog), + v5.0 RPG Flow ======
     const s0 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
-    assert(s0.mode === "menu", `Expected menu mode, got ${s0.mode}`);
+    assert(s0.mode === "town", `Expected initial town mode, got ${s0.mode}`);
+    assert(s0.v6?.inTown === true, `Expected v6.inTown === true, got ${s0.v6?.inTown}`);
+    assert(s0.v6?.activeQuestId === "q01_mortal_oath", `Expected q01_mortal_oath, got ${s0.v6?.activeQuestId}`);
+    assert(s0.v6?.explorationPct === undefined, `Fog-of-war explorationPct should be removed!`);
     assert(s0.unlockedStagesCount === 1, `Expected only Ch.1 terrace unlocked at Lv.1, got ${s0.unlockedStagesCount}`);
     assert(s0.v5?.playerLevel === 1, `Expected playerLevel=1, got ${s0.v5?.playerLevel}`);
     assert(s0.v5?.rpgRealmName === "凡胎境", `Expected 凡胎境, got ${s0.v5?.rpgRealmName}`);
     assert(s0.v5?.equippedCount === 2, `Expected 2 starter gear items, got ${s0.v5?.equippedCount}`);
     assert(s0.v5?.equippedTreasures?.[0] === "sword_box", `Expected sword_box in slot E, got ${JSON.stringify(s0.v5?.equippedTreasures)}`);
+
+    // Verify 3-tier camera pitch switching (KeyV) + zoom persistence
+    await page.keyboard.press("KeyV");
+    await page.waitForTimeout(60);
+    const sPitch1 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sPitch1.v6?.cameraPitchMode === "diablo", `Expected diablo pitch after KeyV, got ${sPitch1.v6?.cameraPitchMode}`);
+    await page.keyboard.press("KeyV");
+    await page.waitForTimeout(60);
+    const sPitch2 = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sPitch2.v6?.cameraPitchMode === "tactical", `Expected tactical pitch after 2nd KeyV, got ${sPitch2.v6?.cameraPitchMode}`);
+    await page.keyboard.press("KeyV");
+    await page.waitForTimeout(60);
+    await page.evaluate(() => window.__cloudSwordDebug.setCameraZoom(1.18));
+    await page.waitForTimeout(40);
+    const sZoom = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(Math.abs((sZoom.v6?.cameraZoom ?? 0) - 1.18) < 0.02, `Expected cameraZoom=1.18, got ${sZoom.v6?.cameraZoom}`);
+    await page.evaluate(() => window.__cloudSwordDebug.setCameraZoom(1.0));
+
+    // Verify elevated North Portal Dais & solid forge collision inside town
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(0, -25.5));
+    await page.evaluate(() => window.advanceTime?.(100));
+    const sTownDais = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert((sTownDais.v6?.playerY ?? 0) >= 0.85, `Expected playerY >= 0.85 on town portal dais, got ${sTownDais.v6?.playerY}`);
+
+    await page.evaluate(() => window.__cloudSwordDebug.setPlayerPos(-23.5, -2.0));
+    await page.evaluate(() => window.advanceTime?.(60));
+    const sForgePush = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    const forgeDist = Math.hypot(sForgePush.player.x - -23.5, sForgePush.player.z - -2.0);
+    assert(forgeDist >= 2.2, `Expected player pushed outside forge obstacle (>=2.2u), got ${forgeDist.toFixed(2)}`);
+
+    // Verify Tab Full Ink World Map (and zero Fog of War copy)
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(100);
+    assert(await page.locator(".full-map-overlay").isVisible(), ".full-map-overlay not visible on Tab");
+    const mapHeaderTxt = await page.locator("[data-fullmap-title]").textContent();
+    assert(!mapHeaderTxt?.includes("迷雾") && !mapHeaderTxt?.includes("探索度"), `Unexpected fog copy in full map: ${mapHeaderTxt}`);
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(80);
+
+    // Verify Elder Xuanji NPC dialogue modal + Escape close
+    await page.evaluate(() => window.__cloudSwordDebug.interactNpc("elder_xuanji"));
+    await page.waitForTimeout(100);
+    assert(await page.locator(".dialogue-scroll").isVisible(), ".dialogue-scroll not visible for elder_xuanji");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    assert(!(await page.locator(".dialogue-scroll").isVisible()), ".dialogue-scroll did not close on Escape");
+
+    // Open Cave Abode overlay from Town Quick-Access bar
+    await page.click('[data-town-tab="campaign"]');
+    await page.waitForTimeout(120);
+    assert(await page.locator("[data-close-to-town]").isVisible(), "[data-close-to-town] button missing in town Cave overlay");
 
     // 5-tier global difficulty switch in Cave Abode
     await page.click('[data-set-diff="hard"]');
@@ -152,7 +206,7 @@ async function main() {
     assert(sDiffHard.v5?.difficulty === "hard", `Expected difficulty=hard, got ${sDiffHard.v5?.difficulty}`);
     await page.click('[data-set-diff="normal"]');
     await page.waitForTimeout(80);
-    await page.screenshot({ path: path.join(OUT_DIR, "01-cave-abode-v5.png") });
+    await page.screenshot({ path: path.join(OUT_DIR, "01-cave-abode-v6.png") });
 
     // CSC5 save export/import round-trip
     await page.click("[data-toggle-save-drawer]");
@@ -172,6 +226,7 @@ async function main() {
     await page.waitForTimeout(150);
     const sSecretStart = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
     assert(sSecretStart.v5?.runKind === "secret_realm", `Expected runKind=secret_realm, got ${sSecretStart.v5?.runKind}`);
+    assert(sSecretStart.v6?.activeSecretTheme === "beast_blood_pool", `Expected beast_blood_pool secret theme, got ${sSecretStart.v6?.activeSecretTheme}`);
 
     // Real-time XP leveling inside combat (no modal interruption!)
     await page.evaluate(() => {
@@ -220,7 +275,7 @@ async function main() {
     await page.click("[data-menu]");
     await page.waitForTimeout(150);
 
-    // Equipment forge, equip-best & bulk salvage
+    // Verify opening Cave Abode from town for equipment forge, equip-best & bulk salvage
     await page.evaluate(() => {
       window.__cloudSwordDebug.addSouls(1200);
       window.__cloudSwordDebug.setCaveTab("equipment");
@@ -233,7 +288,7 @@ async function main() {
     if ((await page.locator('[data-salvage-bulk="common"]').count()) > 0) {
       await page.click('[data-salvage-bulk="common"]');
     }
-    await page.screenshot({ path: path.join(OUT_DIR, "02-equipment-forge-v5.png") });
+    await page.screenshot({ path: path.join(OUT_DIR, "02-equipment-forge-v6.png") });
 
     // Skills tab: upgrade taibai_sword
     await page.click('[data-tab="skills"]');
@@ -243,10 +298,24 @@ async function main() {
       await page.waitForTimeout(80);
     }
 
-    // Campaign Ch.1 First-Clear -> unlocks Ch.2 & devour_gourd treasure
+    // Campaign Ch.1 First-Clear + Breakables + Chest + Elevated Platform + Quest Claim!
     await page.evaluate(() => {
       window.__cloudSwordDebug.startCampaign("terrace");
       window.__cloudSwordDebug.setPlayerHp(9999);
+      window.__cloudSwordDebug.setPlayerPos(0, -56);
+    });
+    await page.evaluate(() => window.advanceTime?.(100));
+    const sPlat = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert((sPlat.v6?.playerY ?? 0) >= 1.0, `Expected playerY >= 1.0 on North Boss Sanctum, got ${sPlat.v6?.playerY}`);
+    const sExplore = await page.evaluate(() => {
+      const broken = window.__cloudSwordDebug.smashBreakablesInRadius(0, -6, 22);
+      const chestOk = window.__cloudSwordDebug.openChest("chest_approach_wood");
+      return { broken, chestOk };
+    });
+    assert(sExplore.broken >= 3, `Expected >=3 breakables smashed, got ${sExplore.broken}`);
+    assert(sExplore.chestOk === true, `Expected chest_approach_wood opened`);
+
+    await page.evaluate(() => {
       window.__cloudSwordDebug.summonBoss(true);
     });
     await page.evaluate(() => window.advanceTime?.(100));
@@ -261,7 +330,27 @@ async function main() {
     assert(sCh1Win.v5?.clearedChaptersCount >= 1, `Expected clearedChaptersCount >= 1, got ${sCh1Win.v5?.clearedChaptersCount}`);
     assert(sCh1Win.unlockedStagesCount >= 2, `Expected Ch.2 unlocked (>=2), got ${sCh1Win.unlockedStagesCount}`);
     await page.click("[data-menu]");
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(150);
+
+    // Turn in completed q01_mortal_oath at Elder Xuanji inside Cloud-Deep Town!
+    await page.evaluate(() => window.__cloudSwordDebug.interactNpc("elder_xuanji"));
+    await page.waitForTimeout(100);
+    assert(await page.locator("[data-claim-quest]").isVisible(), "[data-claim-quest] missing when q01 is complete");
+    await page.click("[data-claim-quest]");
+    await page.waitForTimeout(100);
+    const sQuestAfter = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sQuestAfter.v6?.activeQuestId === "q02_terrace_dragon", `Expected q02_terrace_dragon after claim, got ${sQuestAfter.v6?.activeQuestId}`);
+    assert((sQuestAfter.v6?.questCompletedCount ?? 0) >= 1, `Expected questCompletedCount >= 1, got ${sQuestAfter.v6?.questCompletedCount}`);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(60);
+
+    // Distinct Secret Realm Theme check: jade_alchemy vs beast_blood_pool
+    await page.evaluate(() => window.__cloudSwordDebug.startSecretRealm("jade_alchemy"));
+    await page.evaluate(() => window.advanceTime?.(100));
+    const sJade = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert(sJade.v6?.activeSecretTheme === "jade_alchemy", `Expected jade_alchemy theme, got ${sJade.v6?.activeSecretTheme}`);
+    await page.evaluate(() => window.__cloudSwordDebug.enterTown(true, "treasures"));
+    await page.waitForTimeout(100);
 
     // Equip newly unlocked devour_gourd to slot Q
     await page.click('[data-tab="treasures"]');
@@ -884,7 +973,7 @@ async function main() {
     assert(sForm4.player.levelUpBurst > 0.4, `Expected levelUpBurst > 0.4 on tier 4 burst, got ${sForm4.player.levelUpBurst}`);
     await page.screenshot({ path: path.join(OUT_DIR, "27-player-form-tier4-ascended-burst.png") });
 
-    // Return to Cave Abode menu: verify Cultivation system, Records MVP skill icons, then capture 4-world selector
+    // Return to Cloud-Deep Town & open Cave Abode: verify Cultivation system, Records MVP skill icons, then capture 4-world selector
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(350);
     await page.evaluate(() => window.__cloudSwordDebug.start());
@@ -892,7 +981,7 @@ async function main() {
     const baseMaxHp = JSON.parse(await page.evaluate(() => window.render_game_to_text())).player.maxHp;
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(300);
-    await page.click('[data-tab="cultivation"]');
+    await page.click('[data-town-tab="cultivation"]');
     await page.waitForTimeout(150);
     const meridianCardCount = await page.locator(".meridian-card").count();
     const meridianSvgCount = await page.locator(".meridian-card svg.skill-seal-svg").count();
@@ -940,10 +1029,10 @@ async function main() {
     assert(sAfterRevive.revivesLeft === 0, `Expected revivesLeft 0 after Nirvana revive, got ${sAfterRevive.revivesLeft}`);
     assert(sAfterRevive.player.hp >= 50, `Expected hp >= 50 after Nirvana revive, got ${sAfterRevive.player.hp}`);
 
-    // Return to Cave Abode menu: verify lossless reset ("散功重修")
+    // Return to Cloud-Deep Town & open Cave Abode: verify lossless reset ("散功重修")
     await page.goto(URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(350);
-    await page.click('[data-tab="cultivation"]');
+    await page.click('[data-town-tab="cultivation"]');
     await page.waitForTimeout(120);
     await page.click("[data-reset-cultivation]");
     await page.waitForTimeout(120);
@@ -963,9 +1052,24 @@ async function main() {
     assert(errors.length === 0, `Browser errors detected:\n${errors.join("\n")}`);
     const report = {
       ok: true,
-      version: "5.0-xianxia-mortal-to-god-rpg",
+      version: "6.0-xianxia-town-world-quests-camera",
       unlockedStagesCountInitial: s0.unlockedStagesCount,
       verifiedMaps,
+      v6World: {
+        initialMode: s0.mode,
+        inTown: s0.v6?.inTown,
+        fogOfWarRemoved: s0.v6?.explorationPct === undefined,
+        pitchModesTested: [sPitch1.v6?.cameraPitchMode, sPitch2.v6?.cameraPitchMode],
+        zoomTested: sZoom.v6?.cameraZoom,
+        townDaisY: sTownDais.v6?.playerY,
+        forgeCollisionDist: Number(forgeDist.toFixed(2)),
+        sanctumPlatformY: sPlat.v6?.playerY,
+        breakablesSmashed: sExplore.broken,
+        chestOpened: sExplore.chestOk,
+        questClaimedTo: sQuestAfter.v6?.activeQuestId,
+        questCompletedCount: sQuestAfter.v6?.questCompletedCount,
+        secretThemesVerified: [sSecretStart.v6?.activeSecretTheme, sJade.v6?.activeSecretTheme],
+      },
       v5Rpg: {
         startLevel: s0.v5?.playerLevel,
         startRealm: s0.v5?.rpgRealmName,

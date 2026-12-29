@@ -1,4 +1,4 @@
-export type GameMode = "menu" | "playing" | "levelup" | "encounter" | "paused" | "victory" | "defeat";
+export type GameMode = "town" | "menu" | "playing" | "levelup" | "encounter" | "paused" | "victory" | "defeat";
 
 export type PaceMode = "standard" | "condensed";
 
@@ -556,6 +556,13 @@ export interface SaveData {
   autoSalvageMaxRarity: AutoSalvageRarity;
   unlockedTreasures: Partial<Record<TreasureId, number>>;
   equippedTreasures: [TreasureId | null, TreasureId | null];
+  // v6.0 Town / Quest / Camera persistence
+  activeQuestId?: string | null;
+  questAccepted?: boolean;
+  questProgress?: Record<string, number>;
+  completedQuests?: string[];
+  cameraPitchMode?: CameraPitchMode;
+  cameraZoom?: number;
 }
 
 export interface MonsterSlot {
@@ -876,6 +883,17 @@ export interface HudSnapshot {
     boss: { x: number; z: number; name: string } | null;
     elapsed: number;
   };
+  // v6.0 Town, Quest, Camera, Exploration & Full Map fields
+  townPanelOpen?: boolean;
+  cameraPitchMode?: CameraPitchMode;
+  cameraPitchLabel?: string;
+  cameraZoom?: number;
+  interactTarget?: InteractTargetHud | null;
+  questTracker?: QuestTrackerHud | null;
+  activeDialogue?: ActiveDialogueHud | null;
+  fullMapOpen?: boolean;
+  currentRegionName?: string;
+  mapOverlayData?: MapOverlayData;
 }
 
 export interface DebugGameState {
@@ -987,4 +1005,237 @@ export interface DebugGameState {
     treasureEssence: number;
     clearedChaptersCount: number;
   };
+  v6?: {
+    inTown: boolean;
+    townPanelOpen: boolean;
+    cameraPitchMode: CameraPitchMode;
+    cameraZoom: number;
+    activeQuestId: string | null;
+    questAccepted: boolean;
+    questCompletedCount: number;
+    nearbyInteractId: string | null;
+    obstaclesCount: number;
+    platformsCount: number;
+    chestsOpened: number;
+    chestsTotal: number;
+    breakablesBroken: number;
+    breakablesTotal: number;
+    currentRegionName: string;
+    playerY: number;
+    fullMapOpen: boolean;
+    activeSecretTheme: SecretRealmId | null;
+  };
+}
+
+// ====== v6.0 Town, NPCs, Main Quest Chain, 3D Terrain, Exploration & Camera Types ======
+export type CameraPitchMode = "scroll" | "diablo" | "tactical";
+
+export type NpcId =
+  | "elder_xuanji"
+  | "smith_ouye"
+  | "keeper_qingwei"
+  | "alchemist_qinglian"
+  | "envoy_tianshu";
+
+export type QuestObjectiveType =
+  | "talk_npc"
+  | "break_props"
+  | "open_chests"
+  | "kill_elites"
+  | "clear_stage"
+  | "reach_realm"
+  | "secret_realm_run"
+  | "enhance_any";
+
+export interface QuestObjective {
+  id: string;
+  type: QuestObjectiveType;
+  label: string;
+  target: number;
+  stageId?: StageId;
+  realmIndex?: number;
+}
+
+export interface QuestReward {
+  stones: number;
+  iron: number;
+  pills: number;
+  dao: number;
+  essence?: number;
+  equipRarity?: EquipRarity;
+}
+
+export interface QuestDefinition {
+  id: string;
+  index: number;
+  title: string;
+  summary: string;
+  recLevel: number;
+  targetMode: "town" | "campaign" | "secret_realm";
+  targetStage?: StageId;
+  targetSecretRealm?: SecretRealmId;
+  introDialogue: string[];
+  completeDialogue: string[];
+  objectives: QuestObjective[];
+  rewards: QuestReward;
+}
+
+export type CavePanelTab = "campaign" | "secret_realms" | "equipment" | "skills" | "treasures" | "cultivation";
+
+export interface TownNpcDef {
+  id: NpcId;
+  name: string;
+  title: string;
+  x: number;
+  z: number;
+  color: string;
+  robeTint: string;
+  spriteTier: ImmortalFormTier;
+  caveTab?: CavePanelTab;
+  actionLabel?: string;
+  greeting: string[];
+}
+
+export interface TerrainPlatform {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  height: number;
+  rampLen: number;
+  accentColor?: string;
+}
+
+export interface MapObstacle {
+  id: string;
+  kind: "pillar" | "wall" | "arch_post" | "crag" | "forge" | "pavilion_post";
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
+  width?: number;
+  depth?: number;
+  hasArch?: boolean;
+  archSpan?: number;
+  archRotY?: number;
+  hasLantern?: boolean;
+  color?: string;
+}
+
+export interface MapRegion {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  radius: number;
+  discovered: boolean;
+}
+
+export interface MapChest {
+  id: string;
+  tier: "wood" | "gilt" | "jade";
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  opened: boolean;
+  color: string;
+}
+
+export interface BreakableProp {
+  id: string;
+  kind: "alchemy_urn" | "sword_cask" | "spirit_ore" | "demon_crystal";
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  broken: boolean;
+  color: string;
+}
+
+export interface SecretThemeOverride {
+  name: string;
+  sceneryKey: SceneryKey;
+  secondaryScenery: SceneryKey;
+  weatherStyle: WeatherStyle;
+  groundStyle?: number;
+  rimStyle?: 0 | 1 | 2 | 3;
+  layoutMode?: StageDefinition["layoutMode"];
+  tintGround: string;
+  tintSecondary: string;
+  tintAccent: string;
+  tintFog: string;
+  tintSky: string;
+  tintHorizon: string;
+  tintCloudA: string;
+  tintCloudB: string;
+  dustColor: string;
+  baseDarkness: number;
+  archAccentColor: string;
+}
+
+export interface WorldLabelItem {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  subText?: string;
+  color: string;
+  badge?: "!" | "?" | "F";
+  prominent?: boolean;
+}
+
+export interface InteractTargetHud {
+  id: string;
+  kind: "npc" | "portal" | "chest" | "boss_altar";
+  label: string;
+  subLabel?: string;
+  color: string;
+}
+
+export interface QuestTrackerHud {
+  questId: string;
+  index: number;
+  title: string;
+  summary: string;
+  ready: boolean;
+  objectives: Array<{ label: string; current: number; target: number; done: boolean }>;
+  targetMode: "town" | "campaign" | "secret_realm";
+  targetStage?: StageId;
+  targetSecretRealm?: SecretRealmId;
+  completedCount: number;
+  totalQuests: number;
+}
+
+export interface ActiveDialogueHud {
+  npcId: NpcId;
+  npcName: string;
+  npcTitle: string;
+  npcColor: string;
+  lines: string[];
+  caveTab?: CavePanelTab;
+  actionLabel?: string;
+  questSection?: {
+    title: string;
+    ready: boolean;
+    objectives: Array<{ label: string; current: number; target: number; done: boolean }>;
+    rewardText: string;
+    targetMode: "town" | "campaign" | "secret_realm";
+    targetStage?: StageId;
+    targetSecretRealm?: SecretRealmId;
+  };
+}
+
+export interface MapOverlayData {
+  isTown: boolean;
+  platforms: Array<{ x: number; z: number; rx: number; rz: number; name: string }>;
+  obstacles: Array<{ x: number; z: number; radius: number }>;
+  regions: Array<{ x: number; z: number; name: string; discovered: boolean }>;
+  chests: Array<{ x: number; z: number; opened: boolean; tier: MapChest["tier"]; color: string }>;
+  breakables: Array<{ x: number; z: number; broken: boolean }>;
+  npcs: Array<{ id: NpcId; name: string; title: string; x: number; z: number; color: string; badge?: "!" | "?" }>;
+  portal: { x: number; z: number } | null;
+  bossAltar: { x: number; z: number } | null;
 }

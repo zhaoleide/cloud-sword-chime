@@ -2534,3 +2534,116 @@ void main() {
 }
 `;
 
+
+/**
+ * v6.0 Song-Yuan carved 3D architecture shader (platforms, stairs, paifang pillars, walls, crags)
+ * Includes directional ink-rim lighting, Xuan-paper micro-grain, and foreground occlusion fade!
+ */
+export const ARCH_STONE_VERT = /* glsl */ `
+attribute vec3 aColorTint;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec3 vTint;
+void main() {
+  vTint = aColorTint;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const ARCH_STONE_FRAG = /* glsl */ `
+uniform vec3 uPlayerPos;
+uniform vec3 uFogColor;
+uniform float uDarkMix;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec3 vTint;
+${NOISE_GLSL}
+
+void main() {
+  vec3 lightDir = normalize(vec3(0.45, 0.85, 0.42));
+  float ndl = max(0.0, dot(normalize(vNormal), lightDir));
+  float grain = (fbm(vWorldPos.xz * 0.42 + vWorldPos.y * 0.35) - 0.5) * 0.14;
+  float edgeX = abs(fract(vWorldPos.x * 0.25) - 0.5);
+  float edgeZ = abs(fract(vWorldPos.z * 0.25) - 0.5);
+  float edgeY = abs(fract(vWorldPos.y * 0.5) - 0.5);
+  float seam = max(smoothstep(0.46, 0.50, edgeX), max(smoothstep(0.46, 0.50, edgeZ), smoothstep(0.45, 0.50, edgeY))) * 0.24;
+  float baseShade = mix(0.44, 0.96, ndl) + grain - seam;
+  vec3 baseCol = vTint * baseShade;
+  vec3 fogged = mix(baseCol, uFogColor, smoothstep(62.0, 210.0, length(vWorldPos.xz - uPlayerPos.xz)) * 0.58);
+
+  // Foreground occlusion fade when tall pillars/arches sit directly between camera and player
+  float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
+  float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
+                 * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
+  float nearX = 1.0 - smoothstep(2.0, 5.4, abs(vWorldPos.x - uPlayerPos.x));
+  float occFade = isTall * inFrontZ * nearX;
+  float alpha = mix(1.0, 0.30, occFade);
+  float maxBright = mix(0.86, 0.72, uDarkMix);
+  gl_FragColor = vec4(min(fogged, vec3(maxBright)), alpha);
+}
+`;
+
+/**
+ * v6.0 Gilt architectural accents, warm lanterns, eaves, forge embers & boss bell frame
+ */
+export const ARCH_ACCENT_VERT = /* glsl */ `
+attribute vec3 aColorTint;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec3 vTint;
+void main() {
+  vTint = aColorTint;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const ARCH_ACCENT_FRAG = /* glsl */ `
+uniform float uTime;
+uniform vec3 uPlayerPos;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec3 vTint;
+void main() {
+  float pulse = 0.88 + 0.12 * sin(uTime * 3.2 + vWorldPos.x * 0.4 + vWorldPos.z * 0.3);
+  float ndl = max(0.0, dot(normalize(vNormal), normalize(vec3(0.4, 0.9, 0.5))));
+  vec3 col = vTint * (0.68 + 0.44 * ndl) * pulse;
+  float isTall = smoothstep(1.3, 2.2, vWorldPos.y);
+  float inFrontZ = smoothstep(uPlayerPos.z + 0.6, uPlayerPos.z + 2.8, vWorldPos.z)
+                 * (1.0 - smoothstep(cameraPosition.z - 5.0, cameraPosition.z, vWorldPos.z));
+  float nearX = 1.0 - smoothstep(2.0, 5.4, abs(vWorldPos.x - uPlayerPos.x));
+  float occFade = isTall * inFrontZ * nearX;
+  float alpha = mix(1.0, 0.25, occFade);
+  gl_FragColor = vec4(min(col, vec3(1.18)), alpha);
+}
+`;
+
+/**
+ * v6.0 Swirling cyan-gold dimensional gateway disc for 山门传送阵 inside 云深仙镇
+ */
+export const TOWN_PORTAL_FRAG = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float a = atan(p.y, p.x);
+  float swirl = sin(a * 4.0 + r * 9.0 - uTime * 2.6) * 0.5 + 0.5;
+  float ringOuter = 1.0 - smoothstep(0.0, 0.06, abs(r - 0.92));
+  float ringMid = 1.0 - smoothstep(0.0, 0.05, abs(r - 0.64));
+  float core = 1.0 - smoothstep(0.0, 0.42, r);
+  float discFade = 1.0 - smoothstep(0.88, 1.0, r);
+  vec3 jade = vec3(0.22, 0.78, 0.74);
+  vec3 gold = vec3(0.95, 0.78, 0.32);
+  vec3 col = mix(vec3(0.08, 0.16, 0.20), jade, swirl * 0.72 + core * 0.42);
+  col = mix(col, gold, clamp(ringOuter * 0.92 + ringMid * 0.65 + core * 0.28, 0.0, 1.0));
+  float alpha = clamp((0.42 + swirl * 0.32 + ringOuter * 0.65 + core * 0.52) * discFade, 0.0, 0.94);
+  gl_FragColor = vec4(col, alpha);
+}
+`;

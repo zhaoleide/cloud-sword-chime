@@ -125,6 +125,7 @@ export interface CaveAbodeHandlers {
   onRelicAction: (id: RelicId) => void;
   onExportSave: () => string;
   onImportSave: (code: string) => boolean;
+  onCloseToTown?: () => void;
 }
 
 export class CaveAbodeMenu {
@@ -137,6 +138,7 @@ export class CaveAbodeMenu {
   private saveDrawerStatus = "";
   private handlers: CaveAbodeHandlers;
   private latestSave: SaveData | null = null;
+  private latestInTown = false;
   private lastRenderKey = "";
 
   constructor(handlers: CaveAbodeHandlers) {
@@ -150,17 +152,19 @@ export class CaveAbodeMenu {
     this.tab = tab;
     if (cultSubTab) this.cultSubTab = cultSubTab;
     this.lastRenderKey = "";
-    if (this.latestSave) this.render(true, this.latestSave);
+    if (this.latestSave) this.render(true, this.latestSave, this.latestInTown);
   }
 
-  render(visible: boolean, save: SaveData): void {
+  render(visible: boolean, save: SaveData, inTownOverlay = false): void {
     this.root.style.display = visible ? "flex" : "none";
     if (!visible) return;
     this.latestSave = save;
+    this.latestInTown = inTownOverlay;
 
     const activeStage = getStageDef(save.selectedStage);
     const activeWorld: WorldTier = this.worldTab ?? activeStage.world;
     const key = [
+      inTownOverlay ? 1 : 0,
       this.tab,
       this.cultSubTab,
       activeWorld,
@@ -317,7 +321,7 @@ export class CaveAbodeMenu {
 
           <div class="rpg-util-row">
             <button type="button" class="rpg-link-btn" data-toggle-save-drawer>存档备份 (CSC5)</button>
-            <span class="rpg-ver-note">v5.0 · 凡人封神录</span>
+            <span class="rpg-ver-note">v6.0 · 云深仙镇</span>
           </div>
           ${saveDrawerHtml}
         </div>
@@ -329,6 +333,7 @@ export class CaveAbodeMenu {
             <span class="curr-chip is-pill">破境丹 <b>${save.breakthroughPills}</b></span>
             <span class="curr-chip is-dao">悟道点 <b>${save.daoPoints}</b></span>
             <span class="curr-chip is-ess">灵粹 <b>${save.treasureEssence}</b></span>
+            ${inTownOverlay ? `<button type="button" class="cave-close-town-btn" data-close-to-town>× 返回云深仙镇 (Esc)</button>` : ""}
           </div>
           <div class="cave-tabs rpg-cave-tabs">
             <div class="tab-group rpg-tab-group">
@@ -986,12 +991,15 @@ export class CaveAbodeMenu {
       });
     });
 
+    this.root.querySelector("[data-close-to-town]")?.addEventListener("click", () => {
+      this.handlers.onCloseToTown?.();
+    });
     this.root.querySelectorAll("[data-toggle-save-drawer]").forEach((el) => {
       el.addEventListener("click", () => {
         this.saveDrawerOpen = !this.saveDrawerOpen;
         this.saveDrawerStatus = "";
         this.lastRenderKey = "";
-        if (this.latestSave) this.render(true, this.latestSave);
+        if (this.latestSave) this.render(true, this.latestSave, this.latestInTown);
       });
     });
     this.root.querySelector("[data-export-save]")?.addEventListener("click", () => {
@@ -999,7 +1007,7 @@ export class CaveAbodeMenu {
       navigator.clipboard?.writeText(this.saveDrawerText).catch(() => {});
       this.saveDrawerStatus = "已生成存档码（已尝试复制）";
       this.lastRenderKey = "";
-      if (this.latestSave) this.render(true, this.latestSave);
+      if (this.latestSave) this.render(true, this.latestSave, this.latestInTown);
     });
     this.root.querySelector("[data-import-save]")?.addEventListener("click", () => {
       const area = this.root.querySelector("[data-save-textarea]") as HTMLTextAreaElement | null;
@@ -1008,7 +1016,7 @@ export class CaveAbodeMenu {
       const ok = this.handlers.onImportSave(val);
       this.saveDrawerStatus = ok ? "存档导入成功！" : "无效存档码（需 CSC5: 开头）";
       this.lastRenderKey = "";
-      if (this.latestSave) this.render(true, this.latestSave);
+      if (this.latestSave) this.render(true, this.latestSave, this.latestInTown);
     });
   }
 }
