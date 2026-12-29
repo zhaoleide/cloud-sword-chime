@@ -1500,19 +1500,27 @@ void main() {
 }
 `;
 
+// v7.3: all lightning bolt slots share ONE batched geometry (1 draw call
+// instead of up to 28). Color/opacity moved from uniforms to vertex attributes.
 export const BOLT_RIBBON_VERT = /* glsl */ `
+attribute vec3 aColor;
+attribute float aOpacity;
 varying vec2 vUv;
+varying vec3 vColor;
+varying float vOpacity;
 void main() {
   vUv = uv;
+  vColor = aColor;
+  vOpacity = aOpacity;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
 
 export const BOLT_RIBBON_FRAG = /* glsl */ `
-uniform vec3 uColor;
-uniform float uOpacity;
 uniform float uTime;
 varying vec2 vUv;
+varying vec3 vColor;
+varying float vOpacity;
 ${NOISE_GLSL}
 void main() {
   float jitter = (vnoise(vec2(vUv.y * 18.0, uTime * 36.0)) - 0.5) * 0.14;
@@ -1523,9 +1531,9 @@ void main() {
   // Soft fade into sky at top (vUv.y=0) and bright hot tip at ground (vUv.y=1)
   float lenFade = smoothstep(0.0, 0.18, vUv.y) * (0.86 + 0.28 * smoothstep(0.68, 1.0, vUv.y));
   vec3 edgeInk = vec3(0.05, 0.03, 0.14);
-  vec3 col = mix(edgeInk, uColor * 0.96, mid);
+  vec3 col = mix(edgeInk, vColor * 0.96, mid);
   col = mix(col, vec3(1.18, 1.12, 1.22), core * 0.96);
-  float alpha = max(outer * 0.64, mid * 0.94 + core * 0.98) * lenFade * uOpacity;
+  float alpha = max(outer * 0.64, mid * 0.94 + core * 0.98) * lenFade * vOpacity;
   if (alpha < 0.02) discard;
   gl_FragColor = vec4(min(col, vec3(1.18)), clamp(alpha, 0.0, 0.98));
 }

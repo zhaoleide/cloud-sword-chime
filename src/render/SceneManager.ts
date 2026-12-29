@@ -13,15 +13,20 @@ export const QUALITY_PRESET_ORDER: QualityPreset[] = ["performance", "balanced",
 
 export const QUALITY_PRESET_META: Record<
   QualityPreset,
-  { label: string; maxDpr: number; bloom: boolean; bloomScale: number }
+  { label: string; maxDpr: number; bloom: boolean; bloomScale: number; msaa: number }
 > = {
-  performance: { label: "流畅", maxDpr: 1.0, bloom: false, bloomScale: 0.5 },
-  balanced: { label: "均衡", maxDpr: 1.25, bloom: true, bloomScale: 0.5 },
-  ultra: { label: "极致", maxDpr: 1.75, bloom: true, bloomScale: 0.75 },
+  performance: { label: "流畅", maxDpr: 1.0, bloom: false, bloomScale: 0.5, msaa: 0 },
+  balanced: { label: "均衡", maxDpr: 1.25, bloom: true, bloomScale: 0.5, msaa: 4 },
+  ultra: { label: "极致", maxDpr: 1.75, bloom: true, bloomScale: 0.75, msaa: 4 },
 };
+
+/** Dynamic-resolution bounds: scale multiplies the preset DPR when the GPU can't hold frame rate. */
+const MIN_RENDER_SCALE = 0.6;
+const RENDER_SCALE_STEP = 0.1;
 
 class DrawCallProbePass extends Pass {
   lastCalls = 0;
+  lastTriangles = 0;
   private readonly info: THREE.WebGLInfo;
   constructor(info: THREE.WebGLInfo) {
     super();
@@ -30,6 +35,7 @@ class DrawCallProbePass extends Pass {
   }
   render(): void {
     this.lastCalls = this.info.render.calls;
+    this.lastTriangles = this.info.render.triangles;
   }
 }
 
@@ -74,10 +80,27 @@ export class SceneManager {
   private camRight = new THREE.Vector3(1, 0, 0);
   private camUp = new THREE.Vector3(0, 1, 0);
 
+  // Allocation-free mouse → ground picking (was 4 allocations per frame)
+  private readonly pickRaycaster = new THREE.Raycaster();
+  private readonly pickNdc = new THREE.Vector2();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly pickHit = new THREE.Vector3();
+  private readonly pickResult = { x: 0, z: 0 };
+
+  // Dynamic resolution: keeps frame pacing smooth on Retina / weaker GPUs.
+  // Disabled under automation so verification screenshots stay deterministic.
+  private renderScale = 1;
+  private frameMsAvg = 16.7;
+  private scaleCooldown = 2.5;
+  private sinceUpscale = 999;
+  private appliedMsaa = -1;
+  readonly adaptiveEnabled: boolean =
+    typeof navigator === "undefined" || !(navigator as Navigator & { webdriver?: boolean }).webdriver;
+
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false,
       powerPreference: "high-performance",
       preserveDrawingBuffer: false,
     });
@@ -168,28 +191,76 @@ export class SceneManager {
 
   setQualityPreset(preset: QualityPreset): void {
     this.qualityPreset = preset;
+    this.resetAdaptiveScale();
     this.applyQuality();
   }
 
   cycleQualityPreset(): QualityPreset {
     const idx = QUALITY_PRESET_ORDER.indexOf(this.qualityPreset);
     this.qualityPreset = QUALITY_PRESET_ORDER[(idx + 1) % QUALITY_PRESET_ORDER.length];
+    this.resetAdaptiveScale();
     this.applyQuality();
     return this.qualityPreset;
   }
 
+  private resetAdaptiveScale(): void {
+    this.renderScale = 1;
+    this.frameMsAvg = 16.7;
+    this.scaleCooldown = 3;
+    this.sinceUpscale = 999;
+  }
+
   private applyQuality(): void {
     const cfg = QUALITY_PRESET_META[this.qualityPreset];
-    const effDpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
+    const effDpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, cfg.maxDpr) * this.renderScale);
+    // Real scene MSAA (composer targets); clamp to GPU limit, 0 on the performance preset
+    const samples = Math.min(cfg.msaa, this.renderer.capabilities.maxSamples || 0);
+    if (samples !== this.appliedMsaa) {
+      this.appliedMsaa = samples;
+      for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+        rt.samples = samples;
+        rt.dispose();
+      }
+    }
     this.renderer.setPixelRatio(effDpr);
     this.renderer.setSize(this.viewW, this.viewH, false);
     this.composer.setPixelRatio(effDpr);
     this.composer.setSize(this.viewW, this.viewH);
     this.bloomPass.enabled = cfg.bloom;
     this.bloomPass.setSize(
-      Math.max(160, Math.round(this.viewW * cfg.bloomScale)),
-      Math.max(90, Math.round(this.viewH * cfg.bloomScale))
+      Math.max(160, Math.round(this.viewW * cfg.bloomScale * this.renderScale)),
+      Math.max(90, Math.round(this.viewH * cfg.bloomScale * this.renderScale))
     );
+  }
+
+  get currentRenderScale(): number {
+    return this.renderScale;
+  }
+
+  /**
+   * Feed the real (unclamped) frame delta. Drops resolution in 10% steps when the
+   * average frame time stays above ~24ms (< ~42 FPS) and restores it once frames
+   * are back at vsync. Hysteresis + cooldowns avoid visible resolution pumping.
+   */
+  noteFrameTime(rawDtSec: number): void {
+    if (!this.adaptiveEnabled) return;
+    if (!(rawDtSec > 0)) return;
+    const ms = Math.min(50, rawDtSec * 1000);
+    this.frameMsAvg += (ms - this.frameMsAvg) * 0.06;
+    this.scaleCooldown -= rawDtSec;
+    this.sinceUpscale += rawDtSec;
+    if (this.scaleCooldown > 0) return;
+    if (this.frameMsAvg > 24 && this.renderScale > MIN_RENDER_SCALE + 0.001) {
+      this.renderScale = Math.max(MIN_RENDER_SCALE, this.renderScale - RENDER_SCALE_STEP);
+      // Bounced right after an upscale → hold this level much longer before retrying
+      this.scaleCooldown = this.sinceUpscale < 8 ? 20 : 2.5;
+      this.applyQuality();
+    } else if (this.frameMsAvg < 18.2 && this.renderScale < 0.999) {
+      this.renderScale = Math.min(1, this.renderScale + RENDER_SCALE_STEP);
+      this.scaleCooldown = 6;
+      this.sinceUpscale = 0;
+      this.applyQuality();
+    }
   }
 
   snapCamera(playerX: number, playerY: number, playerZ: number): void {
@@ -364,18 +435,62 @@ export class SceneManager {
     this.composer.render();
   }
 
+  getRenderStats(): { triangles: number; programs: number; geometries: number; textures: number; renderScale: number; msaa: number } {
+    const info = this.renderer.info;
+    return {
+      triangles: this.probePass.lastTriangles,
+      programs: info.programs?.length ?? 0,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      renderScale: Number(this.renderScale.toFixed(2)),
+      msaa: Math.max(0, this.appliedMsaa),
+    };
+  }
+
+  /**
+   * Warm every material in the scene graph (incl. hidden combat/VFX meshes) so shaders are
+   * compiled up-front — in parallel where KHR_parallel_shader_compile exists — instead of
+   * stalling the first frame a monster, skill or boss appears.
+   */
+  precompile(): void {
+    // renderer.compile() only walks *visible* objects, but nearly every combat
+    // pool (monster batches, VFX, bolts, boss) is hidden at boot. Reveal them
+    // for the synchronous program-gathering pass, then restore. Lights are left
+    // untouched so the light-count part of program keys matches real frames.
+    const revealed: THREE.Object3D[] = [];
+    this.scene.traverse((o) => {
+      if (!o.visible && !(o as THREE.Light).isLight) {
+        o.visible = true;
+        revealed.push(o);
+      }
+    });
+    // The scene is always drawn by RenderPass into the composer's render target,
+    // where three keys programs with NoToneMapping + linear output. Compiling
+    // against the canvas would build *different* (never used) variants.
+    const prevTarget = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(this.composer.readBuffer);
+      this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+    } catch {
+      // Non-fatal: shaders will simply compile lazily on first use
+    } finally {
+      this.renderer.setRenderTarget(prevTarget);
+      for (const o of revealed) o.visible = false;
+    }
+  }
+
   dispose(): void {
     this.composer.dispose();
     this.renderer.dispose();
   }
 
   screenToGround(ndcX: number, ndcY: number): { x: number; z: number } | null {
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const hit = new THREE.Vector3();
-    if (raycaster.ray.intersectPlane(groundPlane, hit)) {
-      return { x: hit.x, z: hit.z };
+    this.pickNdc.set(ndcX, ndcY);
+    this.pickRaycaster.setFromCamera(this.pickNdc, this.camera);
+    if (this.pickRaycaster.ray.intersectPlane(this.groundPlane, this.pickHit)) {
+      this.pickResult.x = this.pickHit.x;
+      this.pickResult.z = this.pickHit.z;
+      return this.pickResult;
     }
     return null;
   }

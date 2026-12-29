@@ -3,6 +3,7 @@ import { MAX_MONSTERS, MAX_ORBS } from "../combat/HordeManager";
 import type { HordeManager } from "../combat/HordeManager";
 import type { PlayerController } from "../combat/PlayerController";
 import type { TribulationState } from "../types";
+import { uploadInstancePrefix } from "./gpuUpload";
 import {
   ASCENSION_PILLAR_FRAG,
   ASCENSION_PILLAR_VERT,
@@ -19,6 +20,9 @@ import {
   SOFT_ORB_FRAG,
   TAIJI_VERT,
 } from "./shaders/inkShaders";
+
+const TINT_STORM = new THREE.Color("#66747E");
+const TINT_CLEAR = new THREE.Color("#F3EDE0");
 
 interface MonsterBatch {
   mesh: THREE.Mesh;
@@ -445,6 +449,10 @@ export class EntityRenderer {
     this.orbMesh = new THREE.InstancedMesh(orbGeo, this.orbMat, MAX_ORBS);
     this.orbMesh.frustumCulled = false;
     this.orbMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.orbMesh.setColorAt(0, this.orbColor.setRGB(0.24, 0.68, 0.66));
+    this.orbMesh.instanceColor?.setUsage(THREE.DynamicDrawUsage);
+    this.orbMesh.count = 0;
+    this.orbMesh.visible = false;
     this.orbMesh.renderOrder = 12;
     scene.add(this.orbMesh);
   }
@@ -581,12 +589,15 @@ export class EntityRenderer {
     geo.instanceCount = batch.count;
     batch.mesh.visible = batch.count > 0;
     if (batch.count === 0) return;
-    batch.attrOffset.needsUpdate = true;
-    batch.attrState.needsUpdate = true;
-    batch.attrExtra.needsUpdate = true;
-    batch.attrDeath.needsUpdate = true;
-    batch.attrTilt.needsUpdate = true;
-    batch.attrAnim.needsUpdate = true;
+    uploadInstancePrefix(
+      batch.count,
+      batch.attrOffset,
+      batch.attrState,
+      batch.attrExtra,
+      batch.attrDeath,
+      batch.attrTilt,
+      batch.attrAnim
+    );
     batch.uniforms.uTime.value = elapsed;
     batch.uniforms.uCameraRight.value.copy(camRight);
     batch.uniforms.uCameraUp.value.copy(camUp);
@@ -890,7 +901,8 @@ export class EntityRenderer {
       this.bossShadow.visible = false;
     }
 
-    // Atmospheric tinting
+    // Atmospheric tinting (v7.3: preparsed colors, no per-frame hex parsing)
+    const envTint = darkStormMix > 0.25 ? TINT_STORM : TINT_CLEAR;
     for (const b of [
       this.crowBatch,
       this.wolfBatch,
@@ -903,7 +915,7 @@ export class EntityRenderer {
       this.bronzeBatch,
       this.wardenBatch,
     ]) {
-      b.uniforms.uEnvTint.value.set(darkStormMix > 0.25 ? "#66747E" : "#F3EDE0");
+      b.uniforms.uEnvTint.value.copy(envTint);
       b.uniforms.uEnvMix.value = darkStormMix > 0.25 ? 0.62 * darkStormMix : 0.0;
       b.uniforms.uDarkMode.value =
         b === this.golemBatch || b === this.bronzeBatch ? darkStormMix * 0.88 : darkStormMix * 0.8;
@@ -997,8 +1009,8 @@ export class EntityRenderer {
     this.finalizeBatch(this.wardenBatch, elapsed, camRight, camUp);
 
     (this.shadowMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = shCount;
-    this.shadowAttrOffset.needsUpdate = true;
-    this.shadowAttrScale.needsUpdate = true;
+    this.shadowMesh.visible = shCount > 0;
+    uploadInstancePrefix(shCount, this.shadowAttrOffset, this.shadowAttrScale);
 
     // 4. Populate spirit orbs
     this.orbMat.uniforms.uCameraRight.value.copy(camRight);
@@ -1022,7 +1034,7 @@ export class EntityRenderer {
       orbCount += 1;
     }
     this.orbMesh.count = orbCount;
-    this.orbMesh.instanceMatrix.needsUpdate = true;
-    if (this.orbMesh.instanceColor) this.orbMesh.instanceColor.needsUpdate = true;
+    this.orbMesh.visible = orbCount > 0;
+    uploadInstancePrefix(orbCount, this.orbMesh.instanceMatrix, this.orbMesh.instanceColor);
   }
 }

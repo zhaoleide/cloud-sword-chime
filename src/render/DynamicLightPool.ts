@@ -12,6 +12,7 @@ export class DynamicLightPool {
   activeCount = 0;
 
   private readonly tmpCol = new THREE.Color();
+  private readonly hexCache = new Map<string, [number, number, number]>();
 
   constructor() {
     for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i++) {
@@ -29,16 +30,14 @@ export class DynamicLightPool {
   }
 
   private pushHex(x: number, y: number, z: number, radius: number, hex: string, intensity: number): boolean {
-    this.tmpCol.set(hex);
-    return this.push(
-      x,
-      y,
-      z,
-      radius,
-      this.tmpCol.r * intensity,
-      this.tmpCol.g * intensity,
-      this.tmpCol.b * intensity
-    );
+    // v7.3: hex strings repeat every frame — parse once, reuse linear RGB.
+    let c = this.hexCache.get(hex);
+    if (!c) {
+      this.tmpCol.set(hex);
+      c = [this.tmpCol.r, this.tmpCol.g, this.tmpCol.b];
+      if (this.hexCache.size < 256) this.hexCache.set(hex, c);
+    }
+    return this.push(x, y, z, radius, c[0] * intensity, c[1] * intensity, c[2] * intensity);
   }
 
   update(

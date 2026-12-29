@@ -904,6 +904,8 @@ export interface DebugGameState {
   mode: GameMode;
   fps: number;
   drawCalls: number;
+  /** v7.3 perf telemetry: scene triangles, live GPU programs/geometries/textures, adaptive render scale */
+  renderStats?: { triangles: number; programs: number; geometries: number; textures: number; renderScale: number; msaa: number };
   elapsed: number;
   wallElapsed: number;
   targetDuration: number;

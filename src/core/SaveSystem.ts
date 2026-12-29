@@ -165,6 +165,10 @@ function base64ToUtf8(b64: string): string {
 export class SaveSystem {
   private data: SaveData;
 
+  private saveTimer = 0;
+  private wroteOnce = false;
+  private flushHooked = false;
+
   constructor() {
     this.data = this.load();
   }
@@ -401,12 +405,48 @@ export class SaveSystem {
     }
   }
 
+  /**
+   * Queue a persist. Many gameplay events (every XP orb, loot pickup, quest tick) call this,
+   * so writes are coalesced into one localStorage write per ~350ms instead of per event.
+   */
   save(): void {
+    if (this.saveTimer !== 0) return;
+    if (typeof window === "undefined") return;
+    this.ensureFlushHooks();
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = 0;
+      this.writeNow();
+    }, 350);
+  }
+
+  /** Persist immediately if a write is pending (tab hidden / page closing). */
+  flush(): void {
+    if (this.saveTimer === 0) return;
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    this.writeNow();
+  }
+
+  private writeNow(): void {
     try {
+      // Storage wiped externally after we wrote this session (e.g. site data cleared): don't resurrect it
+      if (this.wroteOnce && window.localStorage.getItem(STORAGE_KEY) === null) return;
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+      this.wroteOnce = true;
     } catch {
       // Ignore storage quota or sandbox denial
     }
+  }
+
+  private ensureFlushHooks(): void {
+    if (this.flushHooked) return;
+    this.flushHooked = true;
+    const onHide = () => this.flush();
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("beforeunload", onHide);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.flush();
+    });
   }
 
   exportSaveCode(): string {

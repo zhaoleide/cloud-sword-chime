@@ -518,6 +518,7 @@ export class GameEngine {
     };
     const onVisibility = () => {
       if (document.hidden) onBlur();
+      this.synth.setBackgrounded(document.hidden);
     };
     const onResize = () => {
       this.sceneMgr.resize(window.innerWidth, window.innerHeight);
@@ -561,6 +562,7 @@ export class GameEngine {
   }
 
   start(): void {
+    this.sceneMgr.precompile();
     this.lastTime = performance.now();
     const tick = (now: number) => {
       this.rafId = requestAnimationFrame(tick);
@@ -575,6 +577,8 @@ export class GameEngine {
         this.fpsFrames = 0;
         this.fpsTimer = 0;
       }
+      // Ignore the first frame after a tab switch / long stall so it can't trigger a downscale
+      if (rawDt < 0.25) this.sceneMgr.noteFrameTime(rawDt);
 
       this.step(dt);
       this.renderFrame();
@@ -3045,6 +3049,7 @@ export class GameEngine {
       mode: this.mode,
       fps: this.fps,
       drawCalls: this.sceneMgr.drawCalls,
+      renderStats: this.sceneMgr.getRenderStats(),
       elapsed: Number(this.elapsed.toFixed(2)),
       wallElapsed: Number(this.wallElapsed.toFixed(2)),
       targetDuration: getTargetDuration(this.save.snapshot.paceMode),

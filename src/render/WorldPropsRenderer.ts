@@ -492,6 +492,7 @@ export class WorldPropsRenderer {
     chestGeo.translate(0, 0.5, 0);
     this.chestMat = new THREE.MeshLambertMaterial({ color: "#FFFFFF" });
     this.chestInst = new THREE.InstancedMesh(chestGeo, this.chestMat, MAX_CHESTS);
+    this.chestInst.setColorAt(0, new THREE.Color("#FFFFFF"));
     this.chestInst.frustumCulled = false;
     this.chestInst.renderOrder = 15;
     this.chestInst.visible = false;
@@ -502,6 +503,7 @@ export class WorldPropsRenderer {
     brkGeo.translate(0, 0.62, 0);
     this.breakableMat = new THREE.MeshLambertMaterial({ color: "#FFFFFF" });
     this.breakableInst = new THREE.InstancedMesh(brkGeo, this.breakableMat, MAX_BREAKABLES);
+    this.breakableInst.setColorAt(0, new THREE.Color("#FFFFFF"));
     this.breakableInst.frustumCulled = false;
     this.breakableInst.renderOrder = 14;
     this.breakableInst.visible = false;

@@ -303,8 +303,8 @@ export class FloatingCombatText {
   ): void {
     if (!visible) {
       if (this.activeCount > 0) this.clear(false);
-      else this.ctx.clearRect(0, 0, this.cssW, this.cssH);
-      this.canvas.style.visibility = "hidden";
+      else if (this.hasContent) this.ctx.clearRect(0, 0, this.cssW, this.cssH);
+      if (this.hasContent) this.canvas.style.visibility = "hidden";
       this.hasContent = false;
       return;
     }
@@ -313,7 +313,9 @@ export class FloatingCombatText {
     if (this.tagCooldown > 0) this.tagCooldown = Math.max(0, this.tagCooldown - dt);
 
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.cssW, this.cssH);
+    // v7.3: the overlay is full-screen at up to DPR 2 — only wipe it when the
+    // previous frame actually painted something (hasContent tracks that).
+    if (this.hasContent) ctx.clearRect(0, 0, this.cssW, this.cssH);
 
     let drawn = 0;
     if (worldLabels && worldLabels.length > 0) {
