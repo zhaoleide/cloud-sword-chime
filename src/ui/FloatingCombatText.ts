@@ -53,11 +53,13 @@ export class FloatingCombatText {
   private readonly projVec = new THREE.Vector3();
   private cssW = 1280;
   private cssH = 720;
+  private hasContent = false;
 
   constructor() {
     this.canvas = document.createElement("canvas");
     this.canvas.className = "combat-text-canvas";
     this.canvas.setAttribute("aria-hidden", "true");
+    this.canvas.style.visibility = "hidden";
     this.ctx = this.canvas.getContext("2d")!;
 
     for (let i = 0; i < MAX_POPUPS; i++) {
@@ -110,6 +112,8 @@ export class FloatingCombatText {
     this.heavyThrottleClock = 0;
     if (resetCounter) this.totalSpawned = 0;
     this.ctx.clearRect(0, 0, this.cssW, this.cssH);
+    this.canvas.style.visibility = "hidden";
+    this.hasContent = false;
   }
 
   spawn(
@@ -196,7 +200,7 @@ export class FloatingCombatText {
     this.totalSpawned += 1;
   }
 
-  private renderGroundLootLabels(groundLoot: GroundLootSlot[], camera: THREE.PerspectiveCamera): void {
+  private renderGroundLootLabels(groundLoot: GroundLootSlot[], camera: THREE.PerspectiveCamera): number {
     const ctx = this.ctx;
     ctx.font = `700 12px "Noto Serif SC", "Songti SC", serif`;
     let drawn = 0;
@@ -228,10 +232,12 @@ export class FloatingCombatText {
       ctx.restore();
       drawn += 1;
     }
+    return drawn;
   }
 
-  private renderWorldLabels(labels: WorldLabelItem[], camera: THREE.PerspectiveCamera): void {
+  private renderWorldLabels(labels: WorldLabelItem[], camera: THREE.PerspectiveCamera): number {
     const ctx = this.ctx;
+    let drawn = 0;
     for (let i = 0; i < labels.length; i++) {
       const lb = labels[i];
       this.projVec.set(lb.x, lb.y, lb.z).project(camera);
@@ -283,7 +289,9 @@ export class FloatingCombatText {
         ctx.fillText(lb.badge, sx, by + 0.5);
       }
       ctx.restore();
+      drawn += 1;
     }
+    return drawn;
   }
 
   updateAndRender(
@@ -296,6 +304,8 @@ export class FloatingCombatText {
     if (!visible) {
       if (this.activeCount > 0) this.clear(false);
       else this.ctx.clearRect(0, 0, this.cssW, this.cssH);
+      this.canvas.style.visibility = "hidden";
+      this.hasContent = false;
       return;
     }
     this.normalThrottleClock += dt;
@@ -305,72 +315,84 @@ export class FloatingCombatText {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.cssW, this.cssH);
 
+    let drawn = 0;
     if (worldLabels && worldLabels.length > 0) {
-      this.renderWorldLabels(worldLabels, camera);
+      drawn += this.renderWorldLabels(worldLabels, camera);
     }
 
     if (groundLoot && groundLoot.length > 0) {
-      this.renderGroundLootLabels(groundLoot, camera);
+      drawn += this.renderGroundLootLabels(groundLoot, camera);
     }
 
-    if (this.activeCount === 0) return;
+    if (this.activeCount > 0) {
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
 
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+      let live = 0;
+      for (let i = 0; i < MAX_POPUPS; i++) {
+        const s = this.slots[i];
+        if (!s.active) continue;
+        s.age += dt;
+        if (s.age >= s.duration) {
+          s.active = false;
+          continue;
+        }
+        live += 1;
 
-    let live = 0;
-    for (let i = 0; i < MAX_POPUPS; i++) {
-      const s = this.slots[i];
-      if (!s.active) continue;
-      s.age += dt;
-      if (s.age >= s.duration) {
-        s.active = false;
-        continue;
+        const t = s.age / s.duration;
+        const curY = s.wy + s.vy * s.age - 0.85 * s.age * s.age;
+        const curX = s.wx + s.vx * s.age;
+        this.projVec.set(curX, curY, s.wz).project(camera);
+        if (this.projVec.z < -1 || this.projVec.z > 1) continue;
+
+        const sx = (this.projVec.x * 0.5 + 0.5) * this.cssW;
+        const sy = (-this.projVec.y * 0.5 + 0.5) * this.cssH;
+        if (sx < -60 || sx > this.cssW + 60 || sy < -40 || sy > this.cssH + 40) continue;
+
+        const pop =
+          t < 0.18 ? 1.45 - 0.45 * (t / 0.18) : t > 0.72 ? 1.0 - 0.12 * ((t - 0.72) / 0.28) : 1.0;
+        const alpha = t < 0.62 ? 1.0 : Math.max(0, 1.0 - (t - 0.62) / 0.38);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(sx, sy);
+        ctx.scale(pop, pop);
+
+        if (s.tag) {
+          const stampText = s.tag;
+          ctx.font = `700 ${Math.round(s.fontSize * 0.62)}px "Noto Serif SC", "Songti SC", "Kaiti SC", serif`;
+          const tw = ctx.measureText(stampText).width + 10;
+          const th = Math.round(s.fontSize * 0.82);
+          ctx.fillStyle = s.isCounter ? "#B62420" : s.tag === "暴击" ? "#A84A14" : "#8E301E";
+          ctx.strokeStyle = "#F5DE98";
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(-tw * 0.5, -s.fontSize * 0.92 - th * 0.5, tw, th);
+          ctx.strokeRect(-tw * 0.5, -s.fontSize * 0.92 - th * 0.5, tw, th);
+          ctx.fillStyle = "#FAF0D4";
+          ctx.fillText(stampText, 0, -s.fontSize * 0.92 + 0.5);
+        }
+
+        ctx.font = `${s.isHeavy || s.isCounter || s.isBoss ? "900" : "700"} ${s.fontSize}px "Kaiti SC", "Noto Serif SC", "Songti SC", serif`;
+        ctx.lineJoin = "round";
+        ctx.lineWidth = s.isHeavy || s.isCounter || s.isBoss ? 4.2 : 2.6;
+        ctx.strokeStyle = s.stroke;
+        ctx.strokeText(s.text, 0, 0);
+        ctx.fillStyle = s.color;
+        ctx.fillText(s.text, 0, 0);
+        ctx.restore();
+        drawn += 1;
       }
-      live += 1;
-
-      const t = s.age / s.duration;
-      const curY = s.wy + s.vy * s.age - 0.85 * s.age * s.age;
-      const curX = s.wx + s.vx * s.age;
-      this.projVec.set(curX, curY, s.wz).project(camera);
-      if (this.projVec.z < -1 || this.projVec.z > 1) continue;
-
-      const sx = (this.projVec.x * 0.5 + 0.5) * this.cssW;
-      const sy = (-this.projVec.y * 0.5 + 0.5) * this.cssH;
-      if (sx < -60 || sx > this.cssW + 60 || sy < -40 || sy > this.cssH + 40) continue;
-
-      const pop =
-        t < 0.18 ? 1.45 - 0.45 * (t / 0.18) : t > 0.72 ? 1.0 - 0.12 * ((t - 0.72) / 0.28) : 1.0;
-      const alpha = t < 0.62 ? 1.0 : Math.max(0, 1.0 - (t - 0.62) / 0.38);
-
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(sx, sy);
-      ctx.scale(pop, pop);
-
-      if (s.tag) {
-        const stampText = s.tag;
-        ctx.font = `700 ${Math.round(s.fontSize * 0.62)}px "Noto Serif SC", "Songti SC", "Kaiti SC", serif`;
-        const tw = ctx.measureText(stampText).width + 10;
-        const th = Math.round(s.fontSize * 0.82);
-        ctx.fillStyle = s.isCounter ? "#B62420" : s.tag === "暴击" ? "#A84A14" : "#8E301E";
-        ctx.strokeStyle = "#F5DE98";
-        ctx.lineWidth = 1.2;
-        ctx.fillRect(-tw * 0.5, -s.fontSize * 0.92 - th * 0.5, tw, th);
-        ctx.strokeRect(-tw * 0.5, -s.fontSize * 0.92 - th * 0.5, tw, th);
-        ctx.fillStyle = "#FAF0D4";
-        ctx.fillText(stampText, 0, -s.fontSize * 0.92 + 0.5);
-      }
-
-      ctx.font = `${s.isHeavy || s.isCounter || s.isBoss ? "900" : "700"} ${s.fontSize}px "Kaiti SC", "Noto Serif SC", "Songti SC", serif`;
-      ctx.lineJoin = "round";
-      ctx.lineWidth = s.isHeavy || s.isCounter || s.isBoss ? 4.2 : 2.6;
-      ctx.strokeStyle = s.stroke;
-      ctx.strokeText(s.text, 0, 0);
-      ctx.fillStyle = s.color;
-      ctx.fillText(s.text, 0, 0);
-      ctx.restore();
+      this.activeCount = live;
     }
-    this.activeCount = live;
+
+    if (drawn > 0) {
+      if (!this.hasContent) {
+        this.canvas.style.visibility = "visible";
+        this.hasContent = true;
+      }
+    } else if (this.hasContent) {
+      this.canvas.style.visibility = "hidden";
+      this.hasContent = false;
+    }
   }
 }
